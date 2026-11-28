@@ -74,21 +74,21 @@ export function SourceCodeViewer({ source, loading, error, collapsed, onToggleCo
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-ink-900">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-ink-800 px-3">
-        <Icon name="file" className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-300" title={source?.path}>
+    <div className="flex min-h-0 flex-1 flex-col bg-white">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[#EAEAEA] bg-[#FBFBFA] px-3">
+        <Icon name="file" className="h-3.5 w-3.5 shrink-0 text-[#787774]" />
+        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[#111111]" title={source?.path}>
           {source?.path ?? 'No file open'}
         </span>
         {source && <StatusPill tone="neutral">{source.language}</StatusPill>}
-        {source && <span className="shrink-0 font-mono text-[10px] text-slate-600">{lineCount} lines</span>}
+        {source && <span className="shrink-0 font-mono text-[10px] text-[#787774]">{lineCount} lines</span>}
         {onToggleCollapse && (
           <button
             type="button"
             onClick={onToggleCollapse}
             title={collapsed ? 'Expand source panel' : 'Collapse source panel'}
             aria-label={collapsed ? 'Expand source panel' : 'Collapse source panel'}
-            className="ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded border border-ink-700 text-slate-500 hover:border-ink-600 hover:text-slate-200"
+            className="ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#EAEAEA] text-[#787774] hover:bg-[#F7F6F3] hover:text-[#111111]"
           >
             <Icon name="chevronDown" className={`h-3.5 w-3.5 transition-transform ${collapsed ? 'rotate-180' : ''}`} />
           </button>
@@ -98,21 +98,21 @@ export function SourceCodeViewer({ source, loading, error, collapsed, onToggleCo
       {!collapsed && (
         <div className="relative min-h-0 flex-1">
           {loading ? (
-            <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-500">
+            <div className="flex h-full items-center justify-center gap-2 text-xs text-[#787774]">
               <Spinner className="h-3.5 w-3.5" /> Loading source…
             </div>
           ) : error ? (
             <div className="p-3"><ErrorBanner title="Source unavailable" message={error} /></div>
           ) : !source ? (
             <div className="flex h-full flex-col items-center justify-center text-center">
-              <Icon name="code" className="h-6 w-6 text-ink-500" />
-              <p className="mt-3 text-sm text-slate-400">No source open</p>
-              <p className="mt-1 text-xs text-slate-600">Select a file in the tree or a symbol in the graph to read its source.</p>
+              <Icon name="code" className="h-6 w-6 text-[#9AA1AA]" />
+              <p className="mt-3 text-sm text-[#2F3437]">No source open</p>
+              <p className="mt-1 text-xs text-[#787774]">Select a file in the tree or a symbol in the graph to read its source.</p>
             </div>
           ) : (
             <Editor
               height="100%"
-              theme="vs-dark"
+              theme="vs"
               language={monacoLanguage(source.language)}
               value={source.content}
               onMount={handleMount}

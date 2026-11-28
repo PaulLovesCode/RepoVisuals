@@ -18,20 +18,20 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
-      className={`flex items-start gap-3 rounded-md border border-red-500/30 bg-red-500/[0.07] px-3 py-2.5 text-sm text-red-200 ${className}`}
+      className={`flex items-start gap-3 rounded-md border border-[#F5C6C7] bg-[#FDEBEC] px-3.5 py-2.5 text-sm text-[#9F2F2D] ${className}`}
     >
-      <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+      <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0 text-[#9F2F2D]" />
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-red-100">{title}</p>
-        <p className="mt-0.5 break-words text-red-200/80">{message}</p>
+        <p className="font-medium text-[#9F2F2D]">{title}</p>
+        <p className="mt-0.5 break-words text-xs text-[#9F2F2D]/85">{message}</p>
       </div>
       {onRetry && (
-        <button type="button" onClick={onRetry} className="shrink-0 text-xs text-red-200 underline underline-offset-2 hover:text-red-100">
+        <button type="button" onClick={onRetry} className="shrink-0 text-xs font-medium text-[#9F2F2D] underline underline-offset-2 hover:opacity-80">
           Retry
         </button>
       )}
       {onDismiss && (
-        <button type="button" onClick={onDismiss} aria-label="Dismiss error" className="shrink-0 text-red-300/70 hover:text-red-100">
+        <button type="button" onClick={onDismiss} aria-label="Dismiss error" className="shrink-0 text-[#9F2F2D]/70 hover:text-[#9F2F2D]">
           <Icon name="close" className="h-3.5 w-3.5" />
         </button>
       )}

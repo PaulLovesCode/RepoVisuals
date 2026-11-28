@@ -18,6 +18,14 @@ export type {
   ImpactedNode,
   ImpactPath,
   ImpactResult,
+  ArchitectureOverview,
+  OverviewComponent,
+  OverviewRelationship,
+  DiagramNode,
+  DiagramEdge,
+  RepoDiagram,
+  ApiFlow,
+  ApiFlowStep,
   AnalyzeRequest,
   AnalyzeResponse,
   ApiError,
@@ -25,8 +33,6 @@ export type {
 
 import type { Node } from '@xyflow/react';
 import type { ArchitectureCategory, Confidence, NodeType } from '../../../shared/graph.types';
-
-export type ViewMode = 'architecture' | 'dependencies';
 
 export type Selection = {
   kind: 'node' | 'file' | 'symbol';

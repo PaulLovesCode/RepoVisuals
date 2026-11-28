@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { SourceRange } from '../../../shared/graph.types';
+import { parsePythonFile } from './pythonParser';
 
 export type DeclarationKind = 'function' | 'class' | 'method' | 'database_model' | 'api_route';
 
@@ -86,6 +87,7 @@ function isExported(node: ts.Node): boolean {
 
 /** Parse one file. Parse errors are reported as warnings, never thrown. */
 export function parseFile(path: string, content: string): ParsedFile {
+  if (/\.py$/i.test(path)) return parsePythonFile(path, content);
   const result: ParsedFile = {
     path,
     imports: [],

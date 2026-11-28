@@ -1,7 +1,7 @@
 import { badRequest } from '../types/app.types';
 
 const VALID_SEGMENT = /^[A-Za-z0-9_.-]+$/;
-const SUPPORTED_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs']);
+const SUPPORTED_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.py']);
 const EXCLUDED_DIRS = new Set([
   'node_modules',
   'dist',
@@ -133,5 +133,6 @@ export function languageForPath(path: string): string {
   if (lower.endsWith('.tsx')) return 'tsx';
   if (lower.endsWith('.jsx')) return 'jsx';
   if (/\.(ts|mts|cts)$/.test(lower)) return 'typescript';
+  if (lower.endsWith('.py')) return 'python';
   return 'javascript';
 }

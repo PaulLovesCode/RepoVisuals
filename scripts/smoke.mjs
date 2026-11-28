@@ -28,16 +28,37 @@ const analysis = await request('/api/repositories/analyze', {
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ repositoryUrl: repo }),
 });
-const { id, graph, summary } = analysis;
+const { id, graph, summary, diagram } = analysis;
 assert(typeof id === 'string' && id.length > 0, 'analysis id');
 assert(Array.isArray(graph.nodes) && graph.nodes.length > 0, 'graph nodes');
 assert(Array.isArray(graph.edges), 'graph edges');
 assert(summary.stats.files > 0, 'file count');
+assert(diagram && typeof diagram.summary === 'string', 'diagram in analyze response');
+assert(diagram.source === 'gemini' || diagram.source === 'static', 'diagram source');
+assert(Array.isArray(diagram.nodes) && diagram.nodes.length > 0, 'diagram nodes');
+assert(diagram.mermaid.startsWith('flowchart LR'), 'mermaid export');
+const graphPaths = new Set(graph.nodes.filter((n) => n.path).map((n) => n.path));
+assert(
+  diagram.nodes.every((n) => n.paths.every((path) => graphPaths.has(path))),
+  'diagram paths are real analyzed files'
+);
+
+const diagramEndpoint = await request(`/api/analysis/${id}/diagram`);
+assert(diagramEndpoint.source === diagram.source, 'diagram endpoint source');
+assert(diagramEndpoint.nodes.length === diagram.nodes.length, 'diagram endpoint nodes');
+
+const reopened = await request(`/api/analysis/${id}`);
+assert(reopened.id === id, 'reopen analysis by id');
+assert(reopened.diagram.mermaid === diagram.mermaid, 'reopened analysis keeps mermaid export');
 
 const files = await request(`/api/analysis/${id}/files`);
 const symbols = await request(`/api/analysis/${id}/symbols`);
+const flows = await request(`/api/analysis/${id}/flows`);
+const overview = await request(`/api/analysis/${id}/overview`);
 assert(files.length > 0, 'files endpoint');
 assert(Array.isArray(symbols), 'symbols endpoint');
+assert(Array.isArray(flows) && flows.every((flow) => Array.isArray(flow.steps)), 'flows endpoint');
+assert(Array.isArray(overview.components) && typeof overview.summary === 'string', 'overview endpoint');
 
 const firstFile = files.find((f) => f.symbolCount > 0) || files[0];
 const source = await request(
@@ -87,7 +108,17 @@ console.log(JSON.stringify({
   stats: summary.stats,
   nodesByType: graph.nodes.reduce((acc, n) => ((acc[n.type] = (acc[n.type] || 0) + 1), acc), {}),
   edgesByRelation: graph.edges.reduce((acc, e) => ((acc[e.relation] = (acc[e.relation] || 0) + 1), acc), {}),
+  diagram: {
+    source: diagram.source,
+    blocks: diagram.nodes.length,
+    relationships: diagram.edges.length,
+  },
   warnings: summary.warnings,
   sampleSource: `${firstFile.path} (${source.content.split('\n').length} lines)`,
   sampleImpact: { root: impact.root, direct: impact.direct.length, indirect: impact.indirect.length },
+  apiFlows: flows.length,
+  overview: {
+    components: overview.components.slice(0, 5).map((component) => component.name),
+    relationships: overview.relationships.length,
+  },
 }, null, 2));

@@ -1,5 +1,13 @@
 import { Router } from 'express';
-import type { FileRecord, SourceFile } from '../../../shared/graph.types';
+import type {
+  AnalyzeResponse,
+  ApiFlow,
+  ArchitectureOverview,
+  FileRecord,
+  SourceFile,
+} from '../../../shared/graph.types';
+import { analyzeFlows } from '../algorithms/flowAnalyzer';
+import { analyzeOverview } from '../algorithms/overviewAnalyzer';
 import { asyncHandler } from '../middleware/errorHandler';
 import { deleteAnalysis, getAnalysis } from '../store/analysisStore';
 import type { StoredAnalysis } from '../types/app.types';
@@ -35,7 +43,14 @@ function fileRecords(analysis: StoredAnalysis): FileRecord[] {
 graphRouter.get(
   '/:id',
   asyncHandler(async (req, res) => {
-    res.json(requireAnalysis(req.params.id).summary);
+    const analysis = requireAnalysis(req.params.id);
+    const response: AnalyzeResponse = {
+      id: analysis.id,
+      summary: analysis.summary,
+      graph: analysis.graph,
+      diagram: analysis.diagram,
+    };
+    res.json(response);
   }),
 );
 
@@ -57,6 +72,29 @@ graphRouter.get(
   '/:id/symbols',
   asyncHandler(async (req, res) => {
     res.json(requireAnalysis(req.params.id).symbols);
+  }),
+);
+
+graphRouter.get(
+  '/:id/overview',
+  asyncHandler(async (req, res) => {
+    const overview: ArchitectureOverview = analyzeOverview(requireAnalysis(req.params.id).graph);
+    res.json(overview);
+  }),
+);
+
+graphRouter.get(
+  '/:id/diagram',
+  asyncHandler(async (req, res) => {
+    res.json(requireAnalysis(req.params.id).diagram);
+  }),
+);
+
+graphRouter.get(
+  '/:id/flows',
+  asyncHandler(async (req, res) => {
+    const flows: ApiFlow[] = analyzeFlows(requireAnalysis(req.params.id).graph);
+    res.json(flows);
   }),
 );
 
