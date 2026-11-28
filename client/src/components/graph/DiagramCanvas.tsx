@@ -219,7 +219,7 @@ export function DiagramCanvas({ diagram, selectedId, onSelectNode }: DiagramCanv
   };
 
   return (
-    <div className="h-full w-full bg-ink-950 p-2 sm:p-3">
+    <div className="h-full w-full bg-[#F7F6F3]">
       <div
         ref={viewportRef}
         onWheel={handleWheel}
@@ -227,7 +227,7 @@ export function DiagramCanvas({ diagram, selectedId, onSelectNode }: DiagramCanv
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="diagram-canvas relative h-full w-full cursor-grab overflow-hidden rounded-md border border-[#E4E2DD] bg-[#F7F6F3] active:cursor-grabbing select-none"
+        className="diagram-canvas relative h-full w-full cursor-grab overflow-hidden bg-[#F7F6F3] active:cursor-grabbing select-none"
         style={{
           backgroundImage: 'radial-gradient(circle, #D8DAD9 1px, transparent 1px)',
           backgroundSize: '22px 22px',
