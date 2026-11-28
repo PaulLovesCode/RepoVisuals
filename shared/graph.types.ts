@@ -181,6 +181,95 @@ export interface ImpactResult {
   potentialOnly: true;
 }
 
+/** A newcomer-friendly grouping of the graph into a few architecture components. */
+export interface OverviewComponent {
+  /** `cat:database` or `dir:lib` — derived, never invented. */
+  id: string;
+  name: string;
+  category?: ArchitectureCategory;
+  confidence: Confidence;
+  fileCount: number;
+  symbolCount: number;
+  /** Up to five representative repository-relative paths. */
+  files: string[];
+  inbound: number;
+  outbound: number;
+}
+
+export interface OverviewRelationship {
+  source: string;
+  target: string;
+  count: number;
+  relation: EdgeType;
+  sampleFiles: string[];
+}
+
+export interface ArchitectureOverview {
+  repository: RepositoryRef;
+  /** Templated from real counts and evidence; no generated claims. */
+  summary: string;
+  components: OverviewComponent[];
+  relationships: OverviewRelationship[];
+  externalDependencies: Array<{ name: string; usedBy: number }>;
+}
+
+/** One inferred route → controller/service → model chain, built from graph evidence. */
+export interface ApiFlowStep {
+  nodeId: string;
+  label: string;
+  kind: 'route' | 'middleware' | 'controller' | 'service' | 'model';
+  file?: string;
+  line?: number;
+  confidence: Confidence;
+  evidence?: Evidence[];
+}
+
+export interface ApiFlow {
+  id: string;
+  routeNodeId: string;
+  label: string;
+  file: string;
+  steps: ApiFlowStep[];
+  /** Step order is inferred from static imports, never observed at runtime. */
+  confidence: Confidence;
+}
+
+/** A box in the repository flowchart. Every path in it is a real analyzed file. */
+export interface DiagramNode {
+  id: string;
+  label: string;
+  /** Plain-language note written by Gemini, or derived from static evidence. */
+  description: string;
+  kind: 'entry' | 'ui' | 'service' | 'data' | 'config' | 'test' | 'group';
+  /** Optional subgraph/domain title (e.g. "Document knowledge", "Chat experience"). */
+  group?: string;
+  /** Optional Mermaid node shape for richer architectural diagrams. */
+  shape?: 'box' | 'rounded' | 'cylinder' | 'hexagon' | 'circle' | 'stadium';
+  /** Exact repository-relative paths represented by this box. */
+  paths: string[];
+}
+
+/** An arrow between two flowchart boxes, backed by a real graph edge. */
+export interface DiagramEdge {
+  source: string;
+  target: string;
+  label: string;
+  relation: EdgeType;
+  style?: 'solid' | 'dashed';
+}
+
+/** GitDiagram-style view: one generated flowchart plus its plain-language overview. */
+export interface RepoDiagram {
+  repository: RepositoryRef;
+  summary: string;
+  /** `gemini` when the AI response passed validation, otherwise `static`. */
+  source: 'gemini' | 'static';
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+  /** Deterministic Mermaid source for export; node clicks link to real GitHub files. */
+  mermaid: string;
+}
+
 /** POST /api/repositories/analyze and /api/repositories/private/analyze */
 export interface AnalyzeRequest {
   repositoryUrl: string;
@@ -191,6 +280,7 @@ export interface AnalyzeResponse {
   id: string;
   summary: AnalysisSummary;
   graph: AnalysisGraph;
+  diagram: RepoDiagram;
 }
 
 /* ---------- API error envelope ---------- */

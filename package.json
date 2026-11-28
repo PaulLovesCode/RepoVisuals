@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Interactive GitHub repository intelligence and architecture visualization",
+  "type": "module",
   "workspaces": [
     "client",
     "server"

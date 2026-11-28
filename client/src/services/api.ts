@@ -1,11 +1,16 @@
 import type {
   AnalysisGraph,
   AnalyzeResponse,
+  ApiFlow,
+  ArchitectureOverview,
   FileRecord,
   ImpactResult,
   SourceFile,
   SymbolRecord,
 } from '../types';
+
+// Relative paths work with the Vite dev proxy; VITE_API_URL points at Render in production.
+const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 
 /**
  * Reads the server error envelope and returns an Error safe to display.
@@ -42,7 +47,7 @@ export async function parseApiError(response: Response): Promise<Error> {
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, init);
+    response = await fetch(`${API_BASE}${path}`, init);
   } catch {
     throw new Error('Cannot reach the RepoVision API. Confirm the server is running.');
   }
@@ -83,6 +88,10 @@ export function analyzePrivateRepository(
   );
 }
 
+export function getAnalysisRecord(id: string): Promise<AnalyzeResponse> {
+  return apiFetch<AnalyzeResponse>(`/api/analysis/${encodeURIComponent(id)}`);
+}
+
 export function getGraph(id: string): Promise<AnalysisGraph> {
   return apiFetch<AnalysisGraph>(`/api/analysis/${encodeURIComponent(id)}/graph`);
 }
@@ -107,6 +116,14 @@ export function getImpact(id: string, nodeId: string, depth?: number): Promise<I
   const query = params.toString();
   const base = `/api/analysis/${encodeURIComponent(id)}/impact/${encodeURIComponent(nodeId)}`;
   return apiFetch<ImpactResult>(query ? `${base}?${query}` : base);
+}
+
+export function getOverview(id: string): Promise<ArchitectureOverview> {
+  return apiFetch<ArchitectureOverview>(`/api/analysis/${encodeURIComponent(id)}/overview`);
+}
+
+export function getFlows(id: string): Promise<ApiFlow[]> {
+  return apiFetch<ApiFlow[]>(`/api/analysis/${encodeURIComponent(id)}/flows`);
 }
 
 export function deleteAnalysis(id: string): Promise<void> {

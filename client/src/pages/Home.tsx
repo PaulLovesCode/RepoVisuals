@@ -13,13 +13,15 @@ const phaseCopy: Record<Phase, string> = {
   idle: 'Analyze repository',
   fetching: 'Fetching source files…',
   parsing: 'Parsing AST…',
-  building: 'Building architecture graph…',
+  building: 'Drawing the flowchart…',
 };
 
+// Verified against the live analyzer: small enough for the file/size limits.
 const examples = [
-  { label: 'facebook/react', url: 'https://github.com/facebook/react' },
-  { label: 'vercel/next.js', url: 'https://github.com/vercel/next.js' },
-  { label: 'expressjs/express', url: 'https://github.com/expressjs/express' },
+  { label: 'expressjs/body-parser', url: 'https://github.com/expressjs/body-parser' },
+  { label: 'vercel/ms', url: 'https://github.com/vercel/ms' },
+  { label: 'mksglu/sequelize-ts', url: 'https://github.com/mksglu/sequelize-ts' },
+  { label: 'psf/requests', url: 'https://github.com/psf/requests' },
 ];
 
 const steps = [
@@ -30,13 +32,13 @@ const steps = [
   },
   {
     number: '02',
-    title: 'Explore the map',
-    body: 'Folders, modules and files are arranged from real paths and import relationships.',
+    title: 'Read the overview',
+    body: 'Gemini groups real paths into a flowchart and writes a short overview of the code.',
   },
   {
     number: '03',
-    title: 'Trace the source',
-    body: 'Open a file, select a symbol, and follow what a change could affect.',
+    title: 'Click a block',
+    body: 'Open the real source, jump to GitHub at the exact line, and trace a possible impact.',
   },
 ];
 
@@ -65,17 +67,42 @@ function Wordmark() {
   );
 }
 
-interface HomeProps {
-  onAnalyzed: (response: AnalyzeResponse) => void;
+interface RecentAnalysis {
+  id: string;
+  label: string;
 }
 
-export function Home({ onAnalyzed }: HomeProps) {
+interface HomeProps {
+  onAnalyzed: (response: AnalyzeResponse) => void;
+  onOpenAnalysis: (id: string) => void;
+  notice?: string | null;
+}
+
+const RECENT_KEY = 'repovision.recent-analyses';
+
+function readRecents(): RecentAnalysis[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is RecentAnalysis =>
+        Boolean(item && typeof item === 'object' &&
+          typeof (item as RecentAnalysis).id === 'string' &&
+          typeof (item as RecentAnalysis).label === 'string'))
+      .slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+export function Home({ onAnalyzed, onOpenAnalysis, notice }: HomeProps) {
   const [mode, setMode] = useState<Mode>('public');
   const [repoUrl, setRepoUrl] = useState('');
   const [branch, setBranch] = useState('');
   const [token, setToken] = useState('');
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [recents, setRecents] = useState<RecentAnalysis[]>(() => readRecents());
 
   const busy = phase !== 'idle';
 
@@ -112,6 +139,21 @@ export function Home({ onAnalyzed }: HomeProps) {
         mode === 'myk'
           ? await analyzePrivateRepository(url, submittedToken, submittedBranch)
           : await analyzeRepository(url, submittedBranch);
+
+      if (!response.summary.repository.isPrivate) {
+        const { owner, name } = response.summary.repository;
+        const label = `${owner}/${name}`;
+        const next = [
+          { id: response.id, label },
+          ...recents.filter((item) => item.id !== response.id && item.label !== label),
+        ].slice(0, 4);
+        setRecents(next);
+        try {
+          localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+        } catch {
+          // Private browsing may block storage; recents stay in React state only.
+        }
+      }
       onAnalyzed(response);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Analysis failed.');
@@ -130,7 +172,7 @@ export function Home({ onAnalyzed }: HomeProps) {
         <header className="flex items-center justify-between">
           <Wordmark />
           <div className="flex items-center gap-3">
-            <span className="hidden text-xs text-slate-500 sm:inline">Architecture, down to the line of code.</span>
+            <span className="hidden text-xs text-slate-500 sm:inline">A flowchart of the code, down to the line.</span>
             <StatusPill tone="neutral">Local analysis</StatusPill>
           </div>
         </header>
@@ -147,8 +189,8 @@ export function Home({ onAnalyzed }: HomeProps) {
               <span className="text-slate-400">Understand how it works.</span>
             </h1>
             <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-slate-400">
-              RepoVision turns a repository into an interactive software map. Move from architecture to a single
-              function, inspect the real source, and see what a change could touch.
+              RepoVision turns a repository into a clickable flowchart. Read the overview, open the real source,
+              and see what a change could touch.
             </p>
           </div>
 
@@ -260,6 +302,7 @@ export function Home({ onAnalyzed }: HomeProps) {
                 </div>
               )}
 
+              {notice && <ErrorBanner title="Saved analysis could not be opened" message={notice} className="mt-4" />}
               {error && <ErrorBanner title="Analysis could not start" message={error} onDismiss={() => setError(null)} className="mt-4" />}
 
               <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
@@ -291,11 +334,29 @@ export function Home({ onAnalyzed }: HomeProps) {
             ))}
             <span className="ml-1 text-[11px] text-slate-600">Large repositories may hit file limits; warnings appear in the workspace.</span>
           </div>
+
+          {recents.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="mr-1 font-mono text-[11px] uppercase tracking-wider text-slate-600">Recent</span>
+              {recents.map((recent) => (
+                <button
+                  key={recent.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onOpenAnalysis(recent.id)}
+                  className="rounded border border-ink-700 bg-ink-900/60 px-2.5 py-1 font-mono text-[11px] text-slate-400 transition-colors hover:border-ink-600 hover:text-slate-200 disabled:opacity-50"
+                >
+                  {recent.label}
+                </button>
+              ))}
+              <span className="ml-1 text-[11px] text-slate-600">Available until the server restarts.</span>
+            </div>
+          )}
         </main>
 
         <footer className="flex items-center justify-between border-t border-ink-800 py-4 font-mono text-[11px] text-slate-600">
           <span>RepoVision</span>
-          <span>Architecture → source → impact</span>
+          <span>Flowchart → source → impact</span>
         </footer>
       </div>
     </div>

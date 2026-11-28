@@ -1,6 +1,7 @@
 import type {
   AnalysisGraph,
   AnalysisSummary,
+  RepoDiagram,
   SymbolRecord,
 } from '../../../shared/graph.types';
 
@@ -73,6 +74,7 @@ export interface StoredAnalysis {
   id: string;
   summary: AnalysisSummary;
   graph: AnalysisGraph;
+  diagram: RepoDiagram;
   files: Map<string, InternalFile>;
   symbols: SymbolRecord[];
   createdAt: string;

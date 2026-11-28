@@ -1,4 +1,4 @@
-const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
+const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py'];
 
 export type ResolvedDependency =
   | { kind: 'local'; path: string }
@@ -27,14 +27,16 @@ function directoryOf(path: string): string {
 
 /** Check a base path with and without an extension, then as an index file. */
 function findLocal(base: string, allPaths: Set<string>): string | undefined {
-  const jsVariant = base.replace(/\.js$/, '');
-  const bases = jsVariant === base ? [base] : [base, jsVariant];
+  const stripped = base.replace(/\.(js|py)$/, '');
+  const bases = stripped === base ? [base] : [base, stripped];
   for (const candidateBase of bases) {
     if (allPaths.has(candidateBase)) return candidateBase;
     for (const extension of SOURCE_EXTENSIONS) {
       const withExtension = `${candidateBase}${extension}`;
       if (allPaths.has(withExtension)) return withExtension;
     }
+    const packageInit = `${candidateBase}/__init__.py`;
+    if (allPaths.has(packageInit)) return packageInit;
     for (const extension of SOURCE_EXTENSIONS) {
       const index = `${candidateBase}/index${extension}`;
       if (allPaths.has(index)) return index;

@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: repovision-api
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev --no-audit --no-fund
+    startCommand: npm run start -w server
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

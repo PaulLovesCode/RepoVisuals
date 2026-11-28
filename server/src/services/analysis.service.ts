@@ -10,6 +10,7 @@ import { parseFile } from '../analyzer/astParser';
 import { saveAnalysis } from '../store/analysisStore';
 import type { InternalFile } from '../types/app.types';
 import { parseGitHubUrl, validateBranch } from '../utils/validation';
+import { buildDiagram } from './diagram.service';
 import { fetchRepositoryTree, fetchSupportedFiles, validateToken } from './github.service';
 
 export interface AnalyzeInput {
@@ -54,6 +55,15 @@ export async function analyzeRepository(input: AnalyzeInput): Promise<AnalyzeRes
   const built = buildGraph(repository, files, parsed);
   warnings.push(...built.warnings);
 
+  const treePaths = tree.entries
+    .filter((entry) => entry.type === 'blob')
+    .map((entry) => entry.path)
+    .slice(0, 300);
+  const diagram = await buildDiagram(built.graph, repository, treePaths);
+  if (diagram.source === 'static' && process.env.GEMINI_API_KEY?.trim()) {
+    warnings.push('AI overview was unavailable; the flowchart was built from static evidence instead.');
+  }
+
   const stats: AnalysisStats = {
     files: built.files.length,
     symbols: built.symbols.length,
@@ -79,10 +89,11 @@ export async function analyzeRepository(input: AnalyzeInput): Promise<AnalyzeRes
     id,
     summary,
     graph: built.graph,
+    diagram,
     files: new Map(files.map((file) => [file.path, file])),
     symbols: built.symbols,
     createdAt,
   });
 
-  return { id, summary, graph: built.graph };
+  return { id, summary, graph: built.graph, diagram };
 }

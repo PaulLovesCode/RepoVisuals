@@ -1,9 +1,13 @@
 /** Fast offline self-check for the analysis engine. Run: npm test */
 import assert from 'node:assert/strict';
+import { analyzeFlows } from '../server/src/algorithms/flowAnalyzer.ts';
+import { analyzeOverview } from '../server/src/algorithms/overviewAnalyzer.ts';
 import { analyzeImpact } from '../server/src/algorithms/impactAnalyzer.ts';
 import { parseFile } from '../server/src/analyzer/astParser.ts';
 import { buildGraph } from '../server/src/analyzer/graphBuilder.ts';
 import { resolveImport } from '../server/src/analyzer/dependencyResolver.ts';
+import { analysisRateLimit } from '../server/src/middleware/rateLimit.ts';
+import { buildDiagram } from '../server/src/services/diagram.service.ts';
 import type { RepositoryRef } from '../shared/graph.types';
 
 const repository: RepositoryRef = {
@@ -49,5 +53,231 @@ assert.ok(built.graph.edges.some((edge) => edge.relation === 'uses_model'));
 const impact = analyzeImpact(built.graph, 'file:src/models/User.ts');
 assert.ok(impact.direct.some((item) => item.nodeId === 'file:src/routes/users.ts'));
 assert.equal(impact.potentialOnly, true);
+
+// Python files get real imports, declarations and a language label.
+const pythonFiles = [
+  {
+    path: 'src/services/user.py',
+    language: 'python',
+    content: 'from ..models.user import User\n\ndef get_user():\n    return User\n',
+  },
+  {
+    path: 'src/models/user.py',
+    language: 'python',
+    content: 'class User:\n    def save(self):\n        pass\n',
+  },
+];
+const pythonParsed = pythonFiles.map((file) => parseFile(file.path, file.content));
+assert.equal(pythonParsed[0]!.imports[0]!.moduleSpecifier, '../models/user');
+assert.ok(pythonParsed[1]!.declarations.some((item) => item.kind === 'method' && item.parentName === 'User'));
+const pythonGraph = buildGraph(repository, pythonFiles, pythonParsed).graph;
+assert.equal(pythonGraph.nodes.find((node) => node.path === 'src/services/user.py')?.language, 'python');
+assert.ok(
+  pythonGraph.edges.some(
+    (edge) =>
+      edge.relation === 'imports' &&
+      edge.source === 'file:src/services/user.py' &&
+      edge.target === 'file:src/models/user.py',
+  ),
+);
+
+// Deep relative imports, packages, aliases, docstrings and class scope.
+const edgePyFiles = [
+  {
+    path: 'src/deep/nested/mod.py',
+    language: 'python',
+    content: [
+      'import os, sys as system',
+      'from ...pkg import Thing',
+      'from . import helper',
+      'from lib import helper as h',
+      '"""',
+      'class Fake:',
+      '    def nope(self): pass',
+      '"""',
+      'class A:',
+      '    def method(self): pass',
+      'def inner():',
+      '    pass',
+    ].join('\n'),
+  },
+  { path: 'src/pkg/__init__.py', language: 'python', content: 'class Thing: pass' },
+  { path: 'src/deep/nested/helper.py', language: 'python', content: 'def helper(): pass' },
+];
+const edgeParsed = edgePyFiles.map((file) => parseFile(file.path, file.content));
+const edgeImports = edgeParsed[0]!.imports;
+assert.deepEqual(edgeImports.filter((item) => item.moduleSpecifier === 'os' || item.moduleSpecifier === 'sys').map((item) => [item.moduleSpecifier, item.names[0]]), [
+  ['os', 'os'],
+  ['sys', 'system'],
+]);
+assert.ok(edgeImports.some((item) => item.moduleSpecifier === '../../pkg'));
+assert.ok(edgeImports.some((item) => item.moduleSpecifier === './helper'));
+assert.ok(edgeImports.some((item) => item.moduleSpecifier === 'lib' && item.names[0] === 'h'));
+assert.ok(!edgeParsed[0]!.declarations.some((item) => item.name === 'Fake' || item.name === 'nope'));
+assert.ok(edgeParsed[0]!.declarations.some((item) => item.name === 'inner' && item.kind === 'function' && !item.parentName));
+const edgeGraph = buildGraph(repository, edgePyFiles, edgeParsed).graph;
+assert.ok(edgeGraph.edges.some((edge) => edge.relation === 'imports' && edge.target === 'file:src/pkg/__init__.py'));
+assert.ok(edgeGraph.edges.some((edge) => edge.relation === 'imports' && edge.target === 'file:src/deep/nested/helper.py'));
+
+// API flows use import evidence and label their ordering as inferred.
+const flowFiles = [
+  {
+    path: 'src/routes/users.ts',
+    language: 'typescript',
+    content: "import { list } from '../services/userService';\nrouter.get('/users', list);",
+  },
+  {
+    path: 'src/services/userService.ts',
+    language: 'typescript',
+    content: "import { User } from '../models/User';\nexport function list() { return User; }",
+  },
+  { path: 'src/models/User.ts', language: 'typescript', content: 'export class User {}' },
+];
+const flowGraph = buildGraph(
+  repository,
+  flowFiles,
+  flowFiles.map((file) => parseFile(file.path, file.content)),
+).graph;
+const flows = analyzeFlows(flowGraph);
+assert.equal(flows.length, 1);
+assert.deepEqual(flows[0]!.steps.map((step) => step.kind), ['route', 'service', 'model']);
+assert.equal(flows[0]!.confidence, 'inferred');
+
+// Overview groups real files and summarizes them without inventing claims.
+const overview = analyzeOverview(flowGraph);
+assert.ok(overview.components.some((component) => component.name === 'Services'));
+assert.ok(overview.relationships.some((relationship) => relationship.count > 0));
+assert.ok(overview.summary.includes('source files'));
+assert.ok(overview.summary.includes('static evidence'));
+
+// The flowchart falls back to real paths when no Gemini key is configured.
+const originalKey = process.env.GEMINI_API_KEY;
+delete process.env.GEMINI_API_KEY;
+const staticDiagram = await buildDiagram(flowGraph, repository);
+assert.equal(staticDiagram.source, 'static');
+assert.ok(staticDiagram.nodes.length > 0);
+assert.ok(staticDiagram.nodes.every((node) => node.paths.every((path) => flowGraph.nodes.some((item) => item.path === path))));
+assert.match(staticDiagram.mermaid, /^flowchart TD/);
+assert.match(staticDiagram.mermaid, /click n0 href "https:\/\/github\.com\/demo\/app\/blob\/main\//);
+
+// Gemini may name and group, but invented paths are rejected and semantic labels are kept.
+process.env.GEMINI_API_KEY = 'self-check-key';
+const originalFetch = globalThis.fetch;
+globalThis.fetch = (async () => ({
+  ok: true,
+  json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({
+      summary: 'Three real areas connect through imports.',
+      nodes: [
+        { id: 'api', label: 'User API', description: 'Routes', kind: 'entry', group: 'Backend', shape: 'rounded', paths: ['src/routes/users.ts'] },
+        { id: 'svc', label: 'User service', description: 'Logic', kind: 'service', group: 'Backend', shape: 'box', paths: ['src/services/userService.ts'] },
+        { id: 'model', label: 'User model', description: 'Data', kind: 'data', group: 'Storage', shape: 'cylinder', paths: ['src/models/User.ts'] },
+        { id: 'fake', label: 'Ghost', description: 'Not real', kind: 'group', paths: ['src/ghost.ts'] },
+      ],
+      edges: [
+        { source: 'api', target: 'svc', label: 'calls', relation: 'uses_model' },
+        { source: 'svc', target: 'model', label: 'persists', relation: 'imports' },
+        { source: 'model', target: 'fake', label: 'imports', relation: 'imports' },
+      ],
+    }) }] } }],
+  }),
+})) as never;
+const aiDiagram = await buildDiagram(flowGraph, repository);
+globalThis.fetch = originalFetch;
+if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+else process.env.GEMINI_API_KEY = originalKey;
+assert.equal(aiDiagram.source, 'gemini');
+assert.equal(aiDiagram.nodes.length, 3);
+assert.ok(!aiDiagram.nodes.some((node) => node.id === 'fake'));
+assert.deepEqual(
+  aiDiagram.edges.map((edge) => `${edge.source}>${edge.target}:${edge.relation}`).sort(),
+  ['api>svc:imports', 'svc>model:uses_model'],
+);
+assert.deepEqual(aiDiagram.edges.map((edge) => edge.label).sort(), ['calls', 'persists']);
+assert.match(aiDiagram.mermaid, /subgraph sg0\["Backend"\]/);
+assert.match(aiDiagram.mermaid, /n0 -->\|"calls"\| n1/);
+assert.ok(!aiDiagram.mermaid.includes('Ghost'));
+
+// A route importing a model directly still produces a chain.
+const directFlowFiles = [
+  {
+    path: 'src/routes/a.ts',
+    language: 'typescript',
+    content: "import { User } from '../models/User';\nrouter.get('/a', () => User);",
+  },
+  { path: 'src/models/User.ts', language: 'typescript', content: 'export class User {}' },
+];
+const directFlows = analyzeFlows(
+  buildGraph(
+    repository,
+    directFlowFiles,
+    directFlowFiles.map((file) => parseFile(file.path, file.content)),
+  ).graph,
+);
+assert.equal(directFlows.length, 1);
+assert.deepEqual(directFlows[0]!.steps.map((step) => step.kind), ['route', 'model']);
+
+// Multiple services must all precede models, so arrows never jump backwards.
+const multiFiles = [
+  {
+    path: 'src/routes/all.ts',
+    language: 'typescript',
+    content: "import '../services/aService';\nimport '../services/bService';\nrouter.get('/all', () => 1);",
+  },
+  {
+    path: 'src/services/aService.ts',
+    language: 'typescript',
+    content: "import { A } from '../models/A';\nexport const a = A;",
+  },
+  {
+    path: 'src/services/bService.ts',
+    language: 'typescript',
+    content: "import { B } from '../models/B';\nexport const b = B;",
+  },
+  { path: 'src/models/A.ts', language: 'typescript', content: 'export class A {}' },
+  { path: 'src/models/B.ts', language: 'typescript', content: 'export class B {}' },
+];
+const multiFlows = analyzeFlows(
+  buildGraph(repository, multiFiles, multiFiles.map((file) => parseFile(file.path, file.content))).graph,
+);
+assert.deepEqual(multiFlows[0]!.steps.map((step) => step.kind), ['route', 'service', 'service', 'model', 'model']);
+
+// Common alias and circular dependencies must resolve and terminate.
+assert.deepEqual(resolveImport('src/a.ts', '@/services/user', new Set(['src/services/user.ts'])), {
+  kind: 'local',
+  path: 'src/services/user.ts',
+});
+const cycleFiles = [
+  { path: 'src/a.ts', language: 'typescript', content: "import './b';" },
+  { path: 'src/b.ts', language: 'typescript', content: "import './a';" },
+  { path: 'src/c.ts', language: 'typescript', content: "import './b';" },
+];
+const cycle = buildGraph(
+  repository,
+  cycleFiles,
+  cycleFiles.map((file) => parseFile(file.path, file.content)),
+);
+const cycleImpact = analyzeImpact(cycle.graph, 'file:src/a.ts');
+assert.ok(cycleImpact.direct.some((item) => item.nodeId === 'file:src/b.ts'));
+assert.ok(cycleImpact.indirect.some((item) => item.nodeId === 'file:src/c.ts'));
+
+// The limiter ignores spoofed X-Forwarded-For values and stays under GitHub's quota.
+const limiterReq = { ip: '127.0.0.1', socket: { remoteAddress: '127.0.0.1' } } as {
+  ip: string;
+  socket: { remoteAddress: string };
+};
+const limited: number[] = [];
+const limiterRes = {
+  status(code: number) { return this; },
+  json() { limited.push(429); return this; },
+  setHeader() {},
+} as never;
+let allowed = 0;
+for (let index = 0; index < 4; index += 1) {
+  limiterReq.ip = `10.0.0.${index}`;
+  analysisRateLimit(limiterReq as never, limiterRes, () => { allowed += 1; });
+}
+assert.equal(allowed, 3);
+assert.equal(limited.length, 1);
 
 console.log('analysis self-check: PASS');
