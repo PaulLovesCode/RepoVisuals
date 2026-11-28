@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-ink-950 text-slate-200 antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  ::selection {
+    background: rgba(124, 156, 255, 0.28);
+    color: #f1f5f9;
+  }
+
+  :focus-visible {
+    outline: 2px solid #7c9cff;
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2b303d transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: #2b303d;
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: 999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: #3a4152;
+    background-clip: content-box;
+  }
+}
+
+@layer utilities {
+  .dot-grid {
+    background-image: radial-gradient(circle, rgba(148, 163, 184, 0.13) 1px, transparent 1px);
+    background-size: 22px 22px;
+    mask-image: radial-gradient(ellipse 70% 60% at 50% 35%, #000 20%, transparent 100%);
+  }
+}
+
+/* React Flow dark chrome overrides */
+.react-flow__attribution {
+  display: none;
+}
+.react-flow__controls-button {
+  background: #161920;
+  border-bottom: 1px solid #2b303d;
+  color: #94a3b8;
+  fill: currentColor;
+}
+.react-flow__controls-button:hover {
+  background: #1e222c;
+  color: #e2e8f0;
+}
+.react-flow__minimap {
+  background: #111319 !important;
+  border: 1px solid #2b303d;
+  border-radius: 4px;
+}
+.react-flow__edge-path {
+  transition: stroke 120ms ease, opacity 120ms ease;
+}
+.react-flow__node {
+  cursor: pointer;
+}
+.react-flow__handle {
+  background: #3a4152;
+  border: 1px solid #1e222c;
+  width: 6px;
+  height: 6px;
+}
