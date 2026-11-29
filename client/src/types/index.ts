@@ -23,6 +23,7 @@ export type {
   OverviewRelationship,
   DiagramNode,
   DiagramEdge,
+  DiagramStep,
   RepoDiagram,
   ApiFlow,
   ApiFlowStep,

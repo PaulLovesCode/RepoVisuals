@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BragVideoModal } from '../components/common/BragVideoModal';
 import { ErrorBanner } from '../components/common/ErrorBanner';
+import { ExportMenu } from '../components/common/ExportMenu';
 import { Icon } from '../components/common/Icons';
 import { StatusPill } from '../components/common/StatusPill';
 import { SourceCodeViewer } from '../components/editor/SourceCodeViewer';
 import { ImpactAnalysisPanel } from '../components/explorer/ImpactAnalysisPanel';
+import { RepoXrayModal } from '../components/explorer/RepoXrayModal';
+import { WalkthroughPanel } from '../components/explorer/WalkthroughPanel';
 import { DiagramCanvas } from '../components/graph/DiagramCanvas';
 import { deleteAnalysis, getFiles, getImpact, getSource, getSymbols } from '../services/api';
 import type {
@@ -73,8 +77,14 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [fullSummary, setFullSummary] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [activeStepIndex, setActiveStepIndex] = useState<number | null>(null);
   const [warningDismissed, setWarningDismissed] = useState(false);
-  const [copied, setCopied] = useState<'mermaid' | 'link' | null>(null);
+  const [copied, setCopied] = useState<'link' | null>(null);
+  const [bragOpen, setBragOpen] = useState(false);
+  const [xrayOpen, setXrayOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const sourceRequest = useRef(0);
@@ -83,7 +93,7 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
 
   useEffect(() => { setWarningDismissed(false); }, [warningText]);
 
-  async function copyText(value: string, kind: 'mermaid' | 'link') {
+  async function copyText(value: string, kind: 'link') {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(kind);
@@ -115,6 +125,8 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
     return () => { cancelled = true; };
   }, [analysisId]);
 
+  const analyzedPaths = useMemo(() => new Set(files.map((file) => file.path)), [files]);
+
   const loadSource = useCallback((path: string, symbolId?: string) => {
     const requestId = ++sourceRequest.current;
     setSourceLoading(true);
@@ -124,7 +136,12 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
       .catch((caught: unknown) => {
         if (requestId !== sourceRequest.current) return;
         setSource(null);
-        setSourceError(caught instanceof Error ? caught.message : 'Failed to load source.');
+        const msg = caught instanceof Error ? caught.message : 'Failed to load source.';
+        if (/was not analyzed/i.test(msg)) {
+          setSourceError('Preview is not available locally for this file type. Use "Open in GitHub" above to read it.');
+        } else {
+          setSourceError(msg);
+        }
       })
       .finally(() => { if (requestId === sourceRequest.current) setSourceLoading(false); });
   }, [analysisId]);
@@ -145,19 +162,35 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
     else { setSource(null); setSourceError(null); }
   }, [clearImpact, loadSource]);
 
-  const selectFile = useCallback((path: string) => {
+  const selectFile = useCallback((path: string, symbolId?: string) => {
     const name = path.split('/').pop() ?? path;
     setSelected({ id: `file:${path}`, label: name, description: '', kind: 'group', paths: [path] });
     setDrawerOpen(true);
     setActivePath(path);
     clearImpact();
-    loadSource(path);
+    loadSource(path, symbolId);
   }, [clearImpact, loadSource]);
 
   const activeSymbols = useMemo(
     () => symbols.filter((symbol) => symbol.file === activePath),
     [symbols, activePath],
   );
+
+  const walkthroughSteps = useMemo(() => {
+    if (diagram.walkthrough && diagram.walkthrough.length > 0) return diagram.walkthrough;
+    return diagram.nodes.slice(0, 7).map((node, index) => ({
+      id: `fallback-${node.id}`,
+      title: node.label,
+      explanation: node.description || node.tagline || `Represents ${node.label} in the repository.`,
+      nodeIds: [node.id],
+      ...(index < Math.min(diagram.nodes.length, 7) - 1 ? { nextLabel: 'connects to' } : {}),
+    }));
+  }, [diagram]);
+
+  const highlightedNodeIds = useMemo(() => {
+    if (activeStepIndex === null) return [];
+    return walkthroughSteps[activeStepIndex]?.nodeIds ?? [];
+  }, [activeStepIndex, walkthroughSteps]);
 
   const searchResults = useMemo<SearchResult[]>(() => {
     const needle = searchQuery.trim().toLowerCase();
@@ -221,8 +254,9 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
     }
   };
 
-  const sentences = summarySentences(diagram.summary);
-  const shownSummary = fullSummary ? diagram.summary : sentences.slice(0, 2).join(' ');
+  const projectBrief = diagram.overview?.trim() || diagram.summary;
+  const sentences = summarySentences(projectBrief);
+  const shownSummary = fullSummary ? projectBrief : sentences.slice(0, 2).join(' ');
   const linkLine = source?.selection?.startLine;
   const linkPath = activePath ?? selected?.paths[0];
   const link = linkPath ? githubUrl(repository, linkPath, linkLine) : repository.url;
@@ -285,14 +319,40 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
 
         <button
           type="button"
-          onClick={() => void copyText(diagram.mermaid, 'mermaid')}
-          title="Copy the diagram as Mermaid source"
-          aria-label="Copy Mermaid source"
+          onClick={() => setGuideOpen((open) => !open)}
+          title={guideOpen ? 'Hide plain-language guide' : 'Show plain-language guide'}
+          aria-pressed={guideOpen}
+          aria-label="Toggle plain-language guide"
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
+            guideOpen
+              ? 'border-[#111111] bg-[#111111] text-white'
+              : 'border-[#EAEAEA] bg-white text-[#2F3437] hover:bg-[#F7F6F3]'
+          }`}
+        >
+          <Icon name="panelLeft" className={`h-3.5 w-3.5 ${guideOpen ? 'text-white' : 'text-[#787774]'}`} />
+          <span className="hidden md:inline">Guide</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setXrayOpen(true)}
+          title="Open Architecture X-Ray (hotspots, coupling, routes, models)"
+          aria-label="Open Architecture X-Ray"
           className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#EAEAEA] bg-white px-2.5 py-1.5 text-xs font-medium text-[#2F3437] transition-colors hover:bg-[#F7F6F3] active:scale-[0.98]"
         >
-          <Icon name="copy" className="h-3.5 w-3.5 text-[#787774]" />
-          <span className="hidden lg:inline">{copied === 'mermaid' ? 'Copied' : 'Mermaid'}</span>
+          <Icon name="impact" className="h-3.5 w-3.5 text-[#787774]" />
+          <span className="hidden md:inline">X-Ray</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setBragOpen(true)}
+          title="Generate a short video of this repository"
+          aria-label="Generate brag video"
+          className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#EAEAEA] bg-white px-2.5 py-1.5 text-xs font-medium text-[#2F3437] transition-colors hover:bg-[#F7F6F3] active:scale-[0.98]"
+        >
+          <Icon name="play" className="h-3.5 w-3.5 text-[#787774]" />
+          <span className="hidden lg:inline">Brag</span>
+        </button>
+        <ExportMenu diagram={diagram} onError={setError} />
         <button
           type="button"
           onClick={() => void copyText(shareUrl(), 'link')}
@@ -341,11 +401,11 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
         </div>
       )}
 
-      {diagram.summary && (
+      {projectBrief && !guideOpen && (
         <div className="shrink-0 border-b border-[#EAEAEA] bg-[#FBFBFA] px-4 py-2.5 sm:px-5">
           <div className="flex items-start gap-3">
-            <span className="mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-[#787774]">Overview</span>
-            <p className="min-w-0 flex-1 text-[12px] leading-relaxed text-[#2F3437]">{shownSummary}</p>
+            <span className="mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-[#787774]">Project brief</span>
+            <p className="min-w-0 flex-1 text-[12px] leading-relaxed text-[#2F3437]" title={projectBrief}>{shownSummary}</p>
             {sentences.length > 2 && (
               <button
                 type="button"
@@ -360,10 +420,26 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
       )}
 
       <div className="relative flex min-h-0 flex-1">
+        {guideOpen && (
+          <div className="absolute inset-0 z-30 flex lg:static lg:inset-auto lg:z-auto">
+            <WalkthroughPanel
+              diagram={diagram}
+              activeStepIndex={activeStepIndex}
+              onSelectStep={(index) => setActiveStepIndex(index)}
+              onInspectNode={(node) => {
+                selectNode(node);
+                if (window.innerWidth < 1024) setGuideOpen(false);
+              }}
+              onClose={() => setGuideOpen(false)}
+            />
+          </div>
+        )}
+
         <main className="flex min-w-0 flex-1 flex-col">
           <DiagramCanvas
             diagram={diagram}
             selectedId={selected?.id ?? null}
+            highlightedIds={highlightedNodeIds}
             onSelectNode={selectNode}
           />
         </main>
@@ -395,6 +471,9 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto">
+                {selected.tagline && (
+                  <p className="px-4 pt-3 text-[12px] font-medium text-[#5E6570]">{selected.tagline}</p>
+                )}
                 {selected.description && (
                   <p className="px-4 py-3 text-[12px] leading-[1.7] text-[#2F3437]">{selected.description}</p>
                 )}
@@ -411,7 +490,7 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
                   <button
                     type="button"
                     onClick={runImpact}
-                    disabled={!activePath || impactLoading}
+                    disabled={!activePath || (!dataLoading && !analyzedPaths.has(activePath)) || impactLoading}
                     className="inline-flex items-center gap-1.5 rounded-md border border-[#EAEAEA] bg-white px-3 py-1.5 text-[11px] font-medium text-[#2F3437] transition-colors hover:bg-[#F7F6F3] active:scale-[0.98] disabled:opacity-50"
                   >
                     <Icon name="impact" className="h-3 w-3" /> Impact
@@ -483,6 +562,18 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
           </>
         )}
       </div>
+      {bragOpen && (
+        <BragVideoModal analysis={analysis} onClose={() => setBragOpen(false)} />
+      )}
+      <RepoXrayModal
+        open={xrayOpen}
+        onClose={() => setXrayOpen(false)}
+        diagram={diagram}
+        files={files}
+        symbols={symbols}
+        onSelectNode={selectNode}
+        onSelectFile={selectFile}
+      />
     </div>
   );
 }

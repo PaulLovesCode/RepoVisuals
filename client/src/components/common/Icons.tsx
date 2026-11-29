@@ -30,7 +30,9 @@ export type IconName =
   | 'impact'
   | 'external'
   | 'copy'
-  | 'link';
+  | 'link'
+  | 'play'
+  | 'download';
 
 const glyphs: Record<IconName, ReactNode> = {
   repo: <><path d="M4 4.5h6.5v15H4z" /><path d="M13.5 4.5H20v15h-6.5z" /><path d="M7 8h.01M17 8h.01" /></>,
@@ -63,6 +65,8 @@ const glyphs: Record<IconName, ReactNode> = {
   external: <><path d="M14 4h6v6" /><path d="M20 4 11 13" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></>,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
   link: <><path d="M10 13a4 4 0 0 0 5.7 0l2.6-2.6a4 4 0 0 0-5.7-5.7L11.6 4.8" /><path d="M14 11a4 4 0 0 0-5.7 0L5.7 13.6a4 4 0 0 0 5.7 5.7l1-1" /></>,
+  play: <path d="M8 5.5v13l11-6.5-11-6.5Z" />,
+  download: <><path d="M12 3v12" /><path d="m7.5 11 4.5 4.5 4.5-4.5" /><path d="M4 19h16" /></>,
 };
 
 interface IconProps {

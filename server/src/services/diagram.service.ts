@@ -2,7 +2,9 @@ import type {
   AnalysisGraph,
   DiagramEdge,
   DiagramNode,
+  DiagramStep,
   EdgeType,
+  OverviewComponent,
   RepoDiagram,
   RepositoryRef,
 } from '../../../shared/graph.types';
@@ -10,11 +12,13 @@ import { analyzeOverview } from '../algorithms/overviewAnalyzer';
 
 const MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash';
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
-const TIMEOUT_MS = 90_000;
+const TIMEOUT_MS = 45_000;
+const MAX_GEMINI_ATTEMPTS = 2;
 const MAX_FILES = 140;
 const MAX_PAIRS = 320;
 const MAX_NODES = 18;
 const MAX_EDGES = 32;
+const MAX_WALKTHROUGH_STEPS = 8;
 const KINDS: DiagramNode['kind'][] = ['entry', 'ui', 'service', 'data', 'config', 'test', 'group'];
 const SHAPES: NonNullable<DiagramNode['shape']>[] = ['box', 'rounded', 'cylinder', 'hexagon', 'circle', 'stadium'];
 const EDGE_RELATIONS = new Set<EdgeType>(['imports', 'uses_model', 'calls', 'defines_route', 'depends_on']);
@@ -24,17 +28,20 @@ type DiagramBody = Omit<RepoDiagram, 'mermaid'>;
 interface EvidencePack {
   files: Array<{ path: string; role: string }>;
   treePaths: string[];
+  folderSummary: string[];
   pairs: Array<{ from: string; to: string; relation: string }>;
   routes: string[];
   models: string[];
   externalDeps: string[];
   symbols: string[];
   relations: Map<string, EdgeType>;
+  readme: string;
 }
 
 interface RawNode {
   id?: unknown;
   label?: unknown;
+  tagline?: unknown;
   description?: unknown;
   kind?: unknown;
   group?: unknown;
@@ -50,8 +57,18 @@ interface RawEdge {
   style?: unknown;
 }
 
+interface RawStep {
+  id?: unknown;
+  title?: unknown;
+  explanation?: unknown;
+  nodeIds?: unknown;
+  nextLabel?: unknown;
+}
+
 interface RawDiagram {
   summary?: unknown;
+  overview?: unknown;
+  walkthrough?: unknown;
   nodes?: unknown;
   edges?: unknown;
 }
@@ -60,14 +77,55 @@ function text(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
-function buildEvidence(graph: AnalysisGraph, allTreePaths: string[] = []): EvidencePack {
+/** Pick files evenly across top-level folders so no single folder crowds out the rest of the repo. */
+function sampleBalancedFiles(
+  allFiles: Array<{ path: string; role: string }>,
+  limit: number,
+): Array<{ path: string; role: string }> {
+  if (allFiles.length <= limit) return allFiles;
+  const byRoot = new Map<string, Array<{ path: string; role: string }>>();
+  for (const file of allFiles) {
+    const root = file.path.includes('/') ? file.path.split('/')[0]! : '.';
+    const bucket = byRoot.get(root) ?? [];
+    bucket.push(file);
+    byRoot.set(root, bucket);
+  }
+  const buckets = [...byRoot.values()];
+  const sampled: Array<{ path: string; role: string }> = [];
+  let index = 0;
+  while (sampled.length < limit && buckets.some((bucket) => index < bucket.length)) {
+    for (const bucket of buckets) {
+      if (index < bucket.length && sampled.length < limit) {
+        sampled.push(bucket[index]!);
+      }
+    }
+    index += 1;
+  }
+  return sampled;
+}
+
+function summarizeFolders(paths: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const path of paths) {
+    const parts = path.split('/').filter(Boolean);
+    const label = parts.length <= 1 ? '(repo root)' : parts.slice(0, Math.min(2, parts.length - 1)).join('/');
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 20)
+    .map(([folder, count]) => `${folder} (${count} file${count === 1 ? '' : 's'})`);
+}
+
+function buildEvidence(graph: AnalysisGraph, allTreePaths: string[] = [], readme = ''): EvidencePack {
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
-  const files = graph.nodes
+  const allAnalyzedFiles = graph.nodes
     .filter((node) => node.type === 'file' && node.path)
-    .slice(0, MAX_FILES)
     .map((node) => ({ path: node.path!, role: node.category ?? 'other' }));
-  const realPaths = new Set(files.map((file) => file.path));
+  const files = sampleBalancedFiles(allAnalyzedFiles, MAX_FILES);
+  const realPaths = new Set(allAnalyzedFiles.map((file) => file.path));
   const treePaths = allTreePaths.length > 0 ? allTreePaths : files.map((file) => file.path);
+  const folderSummary = summarizeFolders(treePaths);
   const relationByPair = new Map<string, EdgeType>();
 
   for (const edge of graph.edges) {
@@ -105,7 +163,18 @@ function buildEvidence(graph: AnalysisGraph, allTreePaths: string[] = []): Evide
     .slice(0, 60)
     .map((node) => `${node.name} (${node.file})`);
 
-  return { files, treePaths, pairs, routes, models, externalDeps, symbols, relations: relationByPair };
+  return {
+    files,
+    treePaths,
+    folderSummary,
+    pairs,
+    routes,
+    models,
+    externalDeps,
+    symbols,
+    relations: relationByPair,
+    readme,
+  };
 }
 
 async function callGemini(pack: EvidencePack, repository: RepositoryRef): Promise<RawDiagram | null> {
@@ -113,28 +182,43 @@ async function callGemini(pack: EvidencePack, repository: RepositoryRef): Promis
   if (!key) return null;
 
   const prompt = [
-    `Design a GitDiagram-style system architecture flowchart for ${repository.owner}/${repository.name}.`,
-    'Ground every file path, route, model, and dependency in the evidence below. Never invent file paths.',
+    `Explain the entire ${repository.owner}/${repository.name} repository in a GitDiagram-style flowchart AND a step-by-step developer walkthrough using simple human language.`,
+    'Write as if onboarding a new teammate over coffee: clear, plain everyday English, zero unnecessary jargon. Ground every file path, route, model, and dependency in the evidence below. Never invent file paths.',
     'Return strict JSON only with this exact schema:',
-    '{"summary": string, "nodes": [{"id": string, "label": string, "description": string, "kind": string, "group": string, "shape": string, "paths": string[]}], "edges": [{"source": string, "target": string, "label": string, "relation": string, "style": "solid" | "dashed"}]}',
+    '{"summary": string, "overview": string, "walkthrough": [{"id": string, "title": string, "explanation": string, "nodeIds": string[], "nextLabel": string}], "nodes": [{"id": string, "label": string, "tagline": string, "description": string, "kind": string, "group": string, "shape": string, "paths": string[]}], "edges": [{"source": string, "target": string, "label": string, "relation": string, "style": "solid" | "dashed"}]}',
     '',
-    'Architecture & visual rules:',
-    `1. Create 10 to ${MAX_NODES} focused, high-detail architectural nodes (break workflows into distinct steps and include key assets, UI templates, stylesheets, databases/vectorstores, model weights, and external APIs from ALL_REPO_PATHS and EXTERNAL_DEPS).`,
-    '2. Organize most nodes into 2 to 5 clear domain subgraphs using "group" (e.g. "Document knowledge", "Chat experience", "API & Backend", "Frontend UI", "Data & Vectorstore"). Leave top-level actors (User) or shared external services (LLM / external API) with group "" so they sit cleanly outside subgraphs.',
-    '3. Node "label" should be concise and role-driven (<= 34 chars, e.g. "Indexing workflow", "Embedding generation", "Pinecone index", "Chat interface").',
-    '4. Node "shape" must be one of: box, rounded, cylinder, hexagon, circle, stadium.',
-    '   - Use "cylinder" for databases, vectorstores, or persistent storage.',
+    'Plain-language explanation rules (most important):',
+    '- "overview": 4 to 6 plain-language sentences explaining what this project IS, what problem it solves, who uses it, and how the whole repo works end-to-end. Use the README as the primary source of truth, backed by the folder and file evidence. Never invent features not supported by the evidence.',
+    '- "summary": 2 to 3 short, crisp sentences summarizing how the main parts of the repository connect.',
+    '- "walkthrough": An ordered list of 4 to 7 steps that walk a developer through the ENTIRE repo from start to finish in flowchart style ("First X happens -> Then Y processes it -> Then Z saves or displays it").',
+    '  * Each step "title" should be short and action-oriented (e.g. "User opens the app and submits a link", "Server fetches and parses source files").',
+    '  * Each step "explanation" must be 1 to 3 sentences in simple human language explaining what happens in that stage and why it exists.',
+    '  * "nodeIds" must reference 1 to 3 node "id" values from "nodes" that handle this step.',
+    '  * "nextLabel" is a short 2 to 5 word connecting phrase leading to the next step (e.g. "sends the request to", "hands the parsed graph to"). Leave "" on the final step.',
+    '',
+    'Flowchart visual rules (GitDiagram style):',
+    `1. Create 8 to ${MAX_NODES} clear, balanced architectural blocks covering the whole repository (entry points, UI/CLI, routes/controllers, core logic, storage/models, configuration/build, and key external services from ALL_REPO_PATHS and EXTERNAL_DEPS).`,
+    '2. Organize most nodes into 2 to 5 clean, domain-specific subgraphs using "group" (e.g. "Agent harnesses", "Engineering support", "Web Interface", "Data & Storage"). Leave top-level actors (User / Developer) or external services with group "" so they sit cleanly outside subgraphs.',
+    '3. Node "label" should be concise and role-driven (<= 32 chars, e.g. "Package entry", "PI extension", "Repo analyzer"). Do NOT include the filename in "label" because the renderer automatically displays [filename] from paths[0] underneath.',
+    '3a. Node "tagline" MUST be 4 to 8 simple human words summarizing what this box does (shown in the hover tooltip, e.g. "Lets users paste a GitHub link", "Reads files and builds the graph").',
+    '3b. Node "description" must be 1 to 2 plain-language sentences explaining what this block does and why it matters to someone new to the repo. Do not just list file names.',
+    '4. Always include a "Developer" or "User" actor node (shape: "circle", group: "", paths: []) at the top of the flow, connected to the main entry point or agent.',
+    '   Node "shape" must be one of: box, rounded, cylinder, hexagon, circle, stadium.',
+    '   - Use "cylinder" for databases, caches, stores, or persistent storage.',
     '   - Use "hexagon" for external APIs, LLMs, or third-party services.',
-    '   - Use "circle" for User / client actor.',
-    '   - Use "rounded" or "box" for workflows, services, UI, and config.',
+    '   - Use "circle" for User / Developer / Agent actors.',
+    '   - Use "stadium" for configuration, scripts, or entry triggers.',
+    '   - Use "rounded" or "box" for UI, routes, workflows, and services.',
     '5. Node "kind" must be one of: entry, ui, service, data, config, test, group.',
-    '6. Node "paths" must contain exact file paths from FILES (may be [] only for User or an external service/API in EXTERNAL_DEPS).',
-    `7. Add 6 to ${MAX_EDGES} meaningful directional edges showing how data, requests, and control flow through the system.`,
-    '   - Give every edge a short, descriptive action "label" (2-4 words, e.g. "indexed from", "creates", "writes documents", "chat request", "prompts", "queries", "styled by"). Never use generic "imports ×1".',
-    '   - Use "style": "dashed" for secondary/styling/config/async links and "solid" for primary data/request flow.',
+    '6. Node "paths" must contain exact file paths from FILES or ALL_REPO_PATHS (may be [] only for User/Developer/Agent actors or external services).',
+    `7. Add 6 to ${MAX_EDGES} meaningful directional edges showing a clear top-down hierarchy from actor -> entry/orchestrator -> domain modules -> storage/external.`,
+    '   - Give every edge a specific, plain-English action "label" (2-3 words, e.g. "describes goal", "loads bootstrap", "re-exports", "injects at startup", "uses skill", "persists in"). Never use generic "imports", "calls", or "leads into".',
+    '   - Use "style": "dashed" for configuration, styling, or secondary links and "solid" for primary flow.',
     '   - "relation" must be one of: imports, calls, uses_model, defines_route, depends_on.',
-    '8. "summary" must be 2 to 4 clear sentences describing the system architecture based on the evidence.',
     '',
+    `README (author's own description of the project):\n${pack.readme || '(no README available; rely on folder, file, and symbol evidence only)'}`,
+    '',
+    `FOLDER_OVERVIEW: ${JSON.stringify(pack.folderSummary)}`,
     `FILES: ${JSON.stringify(pack.files)}`,
     `ALL_REPO_PATHS: ${JSON.stringify(pack.treePaths)}`,
     `RELATIONSHIPS: ${JSON.stringify(pack.pairs)}`,
@@ -144,46 +228,98 @@ async function callGemini(pack: EvidencePack, repository: RepositoryRef): Promis
     `KEY_SYMBOLS: ${JSON.stringify(pack.symbols)}`,
   ].join('\n');
 
-  try {
-    const response = await fetch(`${ENDPOINT}?key=${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [
-            {
-              text: 'You are a principal software architect who produces clean, GitDiagram-style Mermaid architecture JSON grounded in repository evidence.',
-            },
-          ],
+  const requestBody = JSON.stringify({
+    systemInstruction: {
+      parts: [
+        {
+          text: 'You are a principal software architect who explains entire repositories to fellow developers in simple, crystal-clear human language and GitDiagram-style Mermaid flowcharts grounded strictly in repository evidence.',
         },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.25,
-          maxOutputTokens: 2500,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingBudget: 0 },
-        },
-      }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      console.warn(`Gemini diagram request failed (${response.status}) for model ${MODEL}`);
+      ],
+    },
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.25,
+      maxOutputTokens: 3500,
+      responseMimeType: 'application/json',
+      thinkingConfig: { thinkingBudget: 0 },
+    },
+  });
+
+  // Gemini occasionally answers 503/429 under load. One short retry avoids
+  // needlessly falling back to the static diagram.
+  for (let attempt = 1; attempt <= MAX_GEMINI_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetch(`${ENDPOINT}?key=${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestBody,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        console.warn(`Gemini diagram request failed (${response.status}) for model ${MODEL}`);
+        const transient = response.status === 429 || response.status >= 500;
+        if (transient && attempt < MAX_GEMINI_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, 750 * attempt));
+          continue;
+        }
+        return null;
+      }
+
+      const body = (await response.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
+      };
+      const raw = (body.candidates?.[0]?.content?.parts ?? [])
+        .map((part) => (typeof part.text === 'string' ? part.text : ''))
+        .join('');
+      if (!raw) return null;
+      const parsed: unknown = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+      return parsed && typeof parsed === 'object' ? (parsed as RawDiagram) : null;
+    } catch (err) {
+      console.warn('Gemini diagram error:', err instanceof Error ? err.message : err);
+      if (attempt < MAX_GEMINI_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, 750 * attempt));
+        continue;
+      }
       return null;
     }
-
-    const body = (await response.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
-    };
-    const raw = (body.candidates?.[0]?.content?.parts ?? [])
-      .map((part) => (typeof part.text === 'string' ? part.text : ''))
-      .join('');
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ''));
-    return parsed && typeof parsed === 'object' ? (parsed as RawDiagram) : null;
-  } catch (err) {
-    console.warn('Gemini diagram error:', err instanceof Error ? err.message : err);
-    return null;
   }
+  return null;
+}
+
+function buildStaticWalkthrough(nodes: DiagramNode[], edges: DiagramEdge[]): DiagramStep[] {
+  const rankForNode = (node: DiagramNode): number => {
+    if (node.shape === 'circle') return 0;
+    if (node.kind === 'entry' || node.kind === 'ui') return 1;
+    if (node.group === 'API & Routing') return 2;
+    if (node.kind === 'service') return 3;
+    if (node.kind === 'data') return 4;
+    if (node.kind === 'config') return 5;
+    if (node.kind === 'test') return 6;
+    if (node.shape === 'hexagon') return 7;
+    return 3;
+  };
+
+  const ordered = [...nodes]
+    .sort((a, b) => rankForNode(a) - rankForNode(b))
+    .slice(0, MAX_WALKTHROUGH_STEPS);
+
+  return ordered.map((node, index) => {
+    const next = ordered[index + 1];
+    const directEdge = next
+      ? edges.find((edge) => edge.source === node.id && edge.target === next.id)
+      : undefined;
+    const anyOutgoing = edges.find((edge) => edge.source === node.id);
+    const nextLabel = next ? directEdge?.label ?? anyOutgoing?.label ?? 'leads into' : undefined;
+    const detail = node.description || node.tagline || `Handles the ${node.label.toLowerCase()} part of the codebase.`;
+
+    return {
+      id: `step${index + 1}`,
+      title: node.label,
+      explanation: detail,
+      nodeIds: [node.id],
+      ...(nextLabel ? { nextLabel } : {}),
+    };
+  });
 }
 
 function validate(
@@ -215,10 +351,12 @@ function validate(
     usedIds.add(id);
 
     const group = text(item.group, 42);
+    const tagline = text(item.tagline, 90);
     nodes.push({
       id,
       label: text(item.label, 52) || (paths[0]?.split('/').pop() ?? id),
-      description: text(item.description, 320),
+      ...(tagline ? { tagline } : {}),
+      description: text(item.description, 360),
       kind: KINDS.includes(item.kind as DiagramNode['kind']) ? (item.kind as DiagramNode['kind']) : 'group',
       ...(group ? { group } : {}),
       shape,
@@ -245,7 +383,7 @@ function validate(
 
     const rawRel = text(item.relation, 32) as EdgeType;
     const relation: EdgeType = matchedRelation ?? (EDGE_RELATIONS.has(rawRel) ? rawRel : 'calls');
-    const label = text(item.label, 36) || (relation === 'uses_model' ? 'uses model' : relation);
+    const label = text(item.label, 40) || (relation === 'uses_model' ? 'uses model' : relation);
 
     const key = `${source}|${target}`;
     if (usedEdges.has(key)) continue;
@@ -259,17 +397,44 @@ function validate(
     });
   }
 
+  const parsedSteps: DiagramStep[] = [];
+  for (const candidate of Array.isArray(raw.walkthrough) ? raw.walkthrough : []) {
+    if (!candidate || typeof candidate !== 'object' || parsedSteps.length >= MAX_WALKTHROUGH_STEPS) continue;
+    const item = candidate as RawStep;
+    const title = text(item.title, 80);
+    const explanation = text(item.explanation, 420);
+    if (!title || !explanation) continue;
+    const nodeIds = Array.isArray(item.nodeIds)
+      ? item.nodeIds
+          .map((id) => text(id, 64).replace(/[^a-zA-Z0-9_:-]/g, '_'))
+          .filter((id) => usedIds.has(id))
+      : [];
+    const nextLabel = text(item.nextLabel, 48);
+    parsedSteps.push({
+      id: text(item.id, 32) || `step${parsedSteps.length + 1}`,
+      title,
+      explanation,
+      nodeIds,
+      ...(nextLabel ? { nextLabel } : {}),
+    });
+  }
+
+  const walkthrough = parsedSteps.length >= 2 ? parsedSteps : buildStaticWalkthrough(nodes, edges);
+
   return {
     repository,
     summary: text(raw.summary, 1200),
+    overview: text(raw.overview, 1800) || text(raw.summary, 1200),
+    walkthrough,
     source: 'gemini',
     nodes,
     edges,
   };
 }
 
-function groupForCategory(category?: string, name?: string): string {
+function groupForCategory(category?: string, name?: string, firstPath?: string): string {
   const lower = (name ?? '').toLowerCase();
+  const pathLower = (firstPath ?? '').toLowerCase();
   if (category === 'frontend' || lower.includes('front') || lower.includes('ui')) return 'Client & Interface';
   if (category === 'api' || category === 'authentication' || category === 'middleware' || lower.includes('api')) {
     return 'API & Routing';
@@ -277,8 +442,21 @@ function groupForCategory(category?: string, name?: string): string {
   if (category === 'database' || lower.includes('vector') || lower.includes('db') || lower.includes('store')) {
     return 'Data & Storage';
   }
-  if (category === 'configuration' || lower.includes('config')) return 'Configuration';
-  return 'Core Pipeline & Services';
+  if (category === 'configuration' || lower.includes('config')) return 'Build & Config';
+  if (category === 'tests' || lower.includes('test') || lower.includes('spec')) return 'Testing';
+  if (category === 'services' || lower.includes('service') || lower.includes('logic')) return 'Core Services';
+  if (lower.includes('root') || /^(index|main|app|server)\./.test(pathLower.split('/').pop() ?? '')) {
+    return 'Entry Points';
+  }
+  if (/^(extensions|plugins|adapters|integrations|hooks)\b/.test(pathLower) || lower.includes('extension') || lower.includes('plugin')) {
+    return 'Plugins & Extensions';
+  }
+  if (/^(skills|prompts|agents|commands)\b/.test(pathLower) || lower.includes('skill') || lower.includes('agent')) {
+    return 'Skills & Workflows';
+  }
+  if (/^(scripts|bin|tools)\b/.test(pathLower)) return 'Scripts & Tooling';
+  if (/^(docs|examples)\b/.test(pathLower)) return 'Docs & Examples';
+  return 'Application Logic';
 }
 
 function shapeForCategory(category?: string, name?: string): NonNullable<DiagramNode['shape']> {
@@ -291,9 +469,131 @@ function shapeForCategory(category?: string, name?: string): NonNullable<Diagram
   return 'box';
 }
 
+const categoryRole: Partial<Record<NonNullable<OverviewComponent['category']>, string>> = {
+  frontend: 'screens and interactive UI that users see',
+  backend: 'server-side request handling and orchestration',
+  api: 'HTTP endpoints and route handlers',
+  database: 'data models and persistent storage',
+  authentication: 'sign-in, tokens, and permission checks',
+  middleware: 'request validation and shared filters',
+  services: 'core business logic and workflows',
+  configuration: 'app settings, startup wiring, and build config',
+  tests: 'automated checks that verify behavior',
+  other: 'application code and shared helpers',
+};
+
+const categoryTagline: Partial<Record<NonNullable<OverviewComponent['category']>, string>> = {
+  frontend: 'Screens and UI users interact with',
+  backend: 'Runs server logic and coordinates work',
+  api: 'Receives requests and routes them',
+  database: 'Defines data models and storage',
+  authentication: 'Checks who is signed in',
+  middleware: 'Validates and filters requests',
+  services: 'Core business logic and workflows',
+  configuration: 'App setup and environment config',
+  tests: 'Verifies code works as expected',
+  other: 'Core application code and helpers',
+};
+
+function describeComponent(component: OverviewComponent, sampleNames: string): string {
+  const files = `${component.fileCount} file${component.fileCount === 1 ? '' : 's'}`;
+  const role = component.category ? categoryRole[component.category] : undefined;
+  const lead = role
+    ? `Handles the ${role} across ${files}.`
+    : `Groups ${files} for the ${component.name.toLowerCase()} area of the project.`;
+  const examples = sampleNames ? ` Key files here include ${sampleNames}.` : '';
+  return `${lead}${examples}`;
+}
+
+function plainEdgeLabel(relation: EdgeType, sourceKind?: string, targetKind?: string): string {
+  // More specific, action-verb labels like GitDiagram
+  if (relation === 'uses_model') return 'reads & writes';
+  if (relation === 'defines_route') return 'exposes endpoints in';
+  if (relation === 'depends_on') return 'depends on';
+  if (relation === 'calls') {
+    if (targetKind === 'data') return 'persists data in';
+    if (sourceKind === 'ui' || sourceKind === 'entry') return 'sends requests to';
+    return 'delegates to';
+  }
+  // 'imports'
+  if (sourceKind === 'entry' && targetKind === 'service') return 'loads and runs';
+  if (sourceKind === 'config') return 'configures';
+  if (targetKind === 'data') return 'queries';
+  return 're-exports from';
+}
+
+/** Pull the first meaningful prose paragraph out of a README, skipping badges and headings. */
+function firstReadmeParagraph(readme: string): string {
+  for (const block of readme.split(/\n\s*\n/)) {
+    const text = block
+      .split('\n')
+      .filter((line) => {
+        const trimmed = line.trim();
+        return (
+          trimmed.length > 0 &&
+          !trimmed.startsWith('#') &&
+          !trimmed.startsWith('>') &&
+          !trimmed.startsWith('```') &&
+          !trimmed.startsWith('|') &&
+          !trimmed.startsWith('---') &&
+          !/^https?:\/\//.test(trimmed)
+        );
+      })
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text.length < 80) continue;
+    if (text.length <= 600) return text;
+    const cut = text.slice(0, 600);
+    const lastStop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+    return lastStop > 200 ? cut.slice(0, lastStop + 1) : `${cut.trimEnd()}…`;
+  }
+  return '';
+}
+
+/** Templated overview for the no-AI path. Uses the README when available. */
+function staticOverview(
+  overview: ReturnType<typeof analyzeOverview>,
+  repository: RepositoryRef,
+  readme: string,
+  fileCount: number,
+  symbolCount: number,
+): string {
+  const { owner, name } = repository;
+  const areas = overview.components
+    .slice(0, 3)
+    .map((component) => `${component.name} (${component.fileCount} file${component.fileCount === 1 ? '' : 's'})`)
+    .join(', ');
+  const readmeLead = firstReadmeParagraph(readme);
+  const parts: string[] = [];
+
+  if (readmeLead) {
+    parts.push(readmeLead.endsWith('.') ? readmeLead : `${readmeLead}.`);
+  } else {
+    parts.push(
+      `${owner}/${name} is a source repository with ${fileCount} analyzed file${fileCount === 1 ? '' : 's'} and ${symbolCount} symbols.`,
+    );
+  }
+  if (areas) parts.push(`The codebase is organized around ${areas}.`);
+  if (overview.externalDependencies.length) {
+    const deps = overview.externalDependencies.slice(0, 4).map((dep) => dep.name).join(', ');
+    parts.push(`It builds on libraries such as ${deps}.`);
+  }
+  parts.push(
+    readmeLead
+      ? 'This explanation combines the project README with static file and import evidence; it does not claim runtime behaviour.'
+      : 'This explanation is derived from static file and import evidence; it does not claim runtime behaviour.',
+  );
+  return parts.join(' ');
+}
+
 /** Deterministic fallback: grouped architectural layers with semantic shapes and inferred flow. */
-function staticDiagram(graph: AnalysisGraph, repository: RepositoryRef): DiagramBody {
+function staticDiagram(graph: AnalysisGraph, repository: RepositoryRef, readme = ''): DiagramBody {
   const overview = analyzeOverview(graph);
+  const fileCount = graph.nodes.filter((node) => node.type === 'file').length;
+  const symbolCount = graph.nodes.filter((node) =>
+    ['function', 'class', 'method', 'database_model', 'api_route'].includes(node.type),
+  ).length;
   const nodes: DiagramNode[] = overview.components
     .slice(0, MAX_NODES - 2)
     .filter((component) => component.files.length > 0)
@@ -305,8 +605,11 @@ function staticDiagram(graph: AnalysisGraph, repository: RepositoryRef): Diagram
         .join(', ');
       return {
         id: component.id,
-        label: component.name,
-        description: `${component.fileCount} file${component.fileCount === 1 ? '' : 's'} including ${sampleNames}.`,
+        label: component.id === 'dir:root' ? 'Package entry' : component.name,
+        tagline:
+          (component.category && categoryTagline[component.category]) ||
+          `${component.fileCount} file${component.fileCount === 1 ? '' : 's'} in ${component.name.toLowerCase()}`,
+        description: describeComponent(component, sampleNames),
         kind:
           component.category === 'database'
             ? 'data'
@@ -314,8 +617,12 @@ function staticDiagram(graph: AnalysisGraph, repository: RepositoryRef): Diagram
               ? 'config'
               : component.category === 'frontend'
                 ? 'ui'
-                : 'service',
-        group: groupForCategory(component.category, component.name),
+                : component.category === 'tests'
+                  ? 'test'
+                  : component.id === 'dir:root'
+                    ? 'entry'
+                    : 'service',
+        group: groupForCategory(component.category, component.name, component.files[0]),
         shape: shapeForCategory(component.category, component.name),
         paths: component.files,
       };
@@ -326,7 +633,8 @@ function staticDiagram(graph: AnalysisGraph, repository: RepositoryRef): Diagram
     nodes.push({
       id: 'ext:packages',
       label: topExternal.join(', '),
-      description: `Key external dependencies used across the repository (${overview.externalDependencies.length} total).`,
+      tagline: `${overview.externalDependencies.length} third-party libraries used`,
+      description: `Third-party packages the codebase relies on, including ${topExternal.join(', ')} (${overview.externalDependencies.length} total).`,
       kind: 'group',
       shape: 'hexagon',
       paths: [],
@@ -342,10 +650,12 @@ function staticDiagram(graph: AnalysisGraph, repository: RepositoryRef): Diagram
     const key = `${relationship.source}|${relationship.target}`;
     if (usedEdges.has(key)) continue;
     usedEdges.add(key);
+    const srcNode = nodes.find((n) => n.id === relationship.source);
+    const dstNode = nodes.find((n) => n.id === relationship.target);
     edges.push({
       source: relationship.source,
       target: relationship.target,
-      label: relationship.relation === 'uses_model' ? 'uses model' : relationship.relation,
+      label: plainEdgeLabel(relationship.relation, srcNode?.kind, dstNode?.kind),
       relation: relationship.relation,
       style: 'solid',
     });
@@ -353,11 +663,40 @@ function staticDiagram(graph: AnalysisGraph, repository: RepositoryRef): Diagram
 
   // Connect isolated architectural layers so static fallback still shows end-to-end flow.
   const findByGroup = (group: string) => nodes.filter((node) => node.group === group);
+  const entryNodes = findByGroup('Entry Points');
   const uiNodes = findByGroup('Client & Interface');
   const apiNodes = findByGroup('API & Routing');
-  const coreNodes = findByGroup('Core Pipeline & Services');
+  const pluginNodes = findByGroup('Plugins & Extensions');
+  const skillNodes = findByGroup('Skills & Workflows');
+  const coreNodes = [...findByGroup('Application Logic'), ...findByGroup('Core Services')];
   const dataNodes = findByGroup('Data & Storage');
-  const cfgNodes = findByGroup('Configuration');
+  const cfgNodes = findByGroup('Build & Config');
+  const scriptNodes = findByGroup('Scripts & Tooling');
+  const testNodes = findByGroup('Testing');
+
+  // Add a Developer actor at the top like GitDiagram
+  const firstTarget = entryNodes[0] ?? uiNodes[0] ?? apiNodes[0] ?? pluginNodes[0] ?? coreNodes[0] ?? skillNodes[0];
+  if (firstTarget) {
+    const devNode: DiagramNode = {
+      id: 'actor:developer',
+      label: 'Developer',
+      tagline: 'The person using this project',
+      description: 'The developer or end user who interacts with this project.',
+      kind: 'entry',
+      shape: 'circle',
+      paths: [],
+    };
+    nodes.unshift(devNode);
+    ids.add(devNode.id);
+    edges.unshift({
+      source: devNode.id,
+      target: firstTarget.id,
+      label: 'interacts with',
+      relation: 'calls',
+      style: 'solid',
+    });
+    usedEdges.add(`${devNode.id}|${firstTarget.id}`);
+  }
 
   const connectIfMissing = (src: DiagramNode | undefined, dst: DiagramNode | undefined, label: string, dashed = false) => {
     if (!src || !dst || src.id === dst.id) return;
@@ -367,28 +706,56 @@ function staticDiagram(graph: AnalysisGraph, repository: RepositoryRef): Diagram
     edges.push({ source: src.id, target: dst.id, label, relation: 'calls', style: dashed ? 'dashed' : 'solid' });
   };
 
-  for (const ui of uiNodes) connectIfMissing(ui, apiNodes[0] ?? coreNodes[0], 'requests');
-  for (const api of apiNodes) connectIfMissing(api, coreNodes[0] ?? dataNodes[0], 'dispatches to');
+  const primaryHub = entryNodes[0] ?? apiNodes[0] ?? coreNodes[0] ?? uiNodes[0];
+  for (const entry of entryNodes) {
+    for (const plugin of pluginNodes) connectIfMissing(entry, plugin, 'loads extension');
+    for (const skill of skillNodes) connectIfMissing(entry, skill, 'uses workflow');
+    if (!pluginNodes.length && !skillNodes.length && coreNodes[0]) {
+      connectIfMissing(entry, coreNodes[0], 'starts');
+    }
+  }
+  for (const ui of uiNodes) connectIfMissing(ui, apiNodes[0] ?? coreNodes[0] ?? entryNodes[0], 'sends requests to');
+  for (const api of apiNodes) connectIfMissing(api, coreNodes[0] ?? dataNodes[0], 'delegates to');
+  for (const plugin of pluginNodes) {
+    if (!edges.some((e) => e.source === plugin.id)) {
+      connectIfMissing(plugin, skillNodes[0] ?? coreNodes[0], 'integrates with');
+    }
+  }
   for (const core of coreNodes) {
     if (dataNodes[0] && !edges.some((e) => e.source === core.id)) {
-      connectIfMissing(core, dataNodes[0], 'reads / writes');
+      connectIfMissing(core, dataNodes[0], 'reads & writes');
     }
   }
   for (const cfg of cfgNodes) {
-    if (coreNodes[0] && !edges.some((e) => e.source === cfg.id)) {
-      connectIfMissing(cfg, coreNodes[0], 'configures', true);
+    if (primaryHub && !edges.some((e) => e.source === cfg.id)) {
+      connectIfMissing(cfg, primaryHub, 'configures', true);
     }
   }
-  if (ids.has('ext:packages') && (coreNodes[0] ?? apiNodes[0])) {
-    connectIfMissing(coreNodes[0] ?? apiNodes[0], nodes.find((n) => n.id === 'ext:packages'), 'integrates with', true);
+  for (const script of scriptNodes) {
+    if (primaryHub && !edges.some((e) => e.source === script.id)) {
+      connectIfMissing(script, primaryHub, 'runs tooling', true);
+    }
+  }
+  for (const testNode of testNodes) {
+    const testTarget = coreNodes[0] ?? skillNodes[0] ?? primaryHub;
+    if (testTarget && !edges.some((e) => e.source === testNode.id)) {
+      connectIfMissing(testNode, testTarget, 'verifies', true);
+    }
+  }
+  const extTarget = coreNodes[0] ?? apiNodes[0] ?? entryNodes[0] ?? pluginNodes[0];
+  if (ids.has('ext:packages') && extTarget) {
+    connectIfMissing(extTarget, nodes.find((n) => n.id === 'ext:packages'), 'depends on', true);
   }
 
+  const finalEdges = edges.slice(0, MAX_EDGES);
   return {
     repository,
     summary: overview.summary,
+    overview: staticOverview(overview, repository, readme, fileCount, symbolCount),
+    walkthrough: buildStaticWalkthrough(nodes, finalEdges),
     source: 'static',
     nodes,
-    edges: edges.slice(0, MAX_EDGES),
+    edges: finalEdges,
   };
 }
 
@@ -405,10 +772,16 @@ const PALETTE = [
 ];
 
 function nodeDefinition(safeId: string, node: DiagramNode): string {
-  const title = mermaidText(node.label, 48) || 'block';
+  const rawTitle = mermaidText(node.label, 48) || 'block';
   const fileName = node.paths[0]?.split('/').pop();
-  const display = fileName && !title.toLowerCase().includes(fileName.toLowerCase())
-    ? `${title}<br/>[${mermaidText(fileName, 28)}]`
+  const isActorOrExternal = node.shape === 'circle' || node.shape === 'hexagon';
+  const escapedFile = fileName ? fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+  const title = escapedFile
+    ? rawTitle.replace(new RegExp(`\\s*\\[${escapedFile}\\]$`, 'i'), '').trim() || rawTitle
+    : rawTitle;
+  // GitDiagram signature: always show [filename] under the label
+  const display = !isActorOrExternal && fileName
+    ? `${title}<br/>[${mermaidText(fileName, 32)}]`
     : title;
 
   switch (node.shape) {
@@ -417,7 +790,7 @@ function nodeDefinition(safeId: string, node: DiagramNode): string {
     case 'cylinder':
       return `${safeId}[("${display}")]`;
     case 'hexagon':
-      return `${safeId}{{"${display}"}}`;
+      return `${safeId}{{"${title}"}}`;
     case 'stadium':
       return `${safeId}(["${display}"])`;
     case 'rounded':
@@ -510,9 +883,10 @@ export async function buildDiagram(
   graph: AnalysisGraph,
   repository: RepositoryRef,
   allTreePaths: string[] = [],
+  readme = '',
 ): Promise<RepoDiagram> {
-  const evidence = buildEvidence(graph, allTreePaths);
+  const evidence = buildEvidence(graph, allTreePaths, readme);
   const raw = await callGemini(evidence, repository);
-  const body = (raw && validate(raw, evidence, repository)) || staticDiagram(graph, repository);
+  const body = (raw && validate(raw, evidence, repository)) || staticDiagram(graph, repository, readme);
   return { ...body, mermaid: compileMermaid(body) };
 }

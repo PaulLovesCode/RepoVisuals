@@ -13,7 +13,10 @@ export const GITHUB_API_VERSION = '2022-11-28';
 export const MAX_FILE_BYTES = 200_000;
 export const MAX_FILES = 300;
 export const MAX_TOTAL_BYTES = 6_000_000;
-export const FETCH_CONCURRENCY = 6;
+export const FETCH_CONCURRENCY = 4;
+const FILE_FETCH_RETRIES = 2;
+export const MAX_TREE_REQUESTS = 250;
+const TREE_CONCURRENCY = 8;
 
 export interface FetchLimits {
   maxFiles: number;
@@ -35,11 +38,22 @@ export interface TreeEntry {
   type: string;
 }
 
+interface RawTreeEntry extends TreeEntry {
+  sha?: string;
+}
+
+interface TreeResponse {
+  entries: RawTreeEntry[];
+  truncated: boolean;
+}
+
 export interface RepositoryTree {
   ref: string;
   isPrivate: boolean;
   entries: TreeEntry[];
   truncated: boolean;
+  /** Set when enumeration stopped early (budget or upstream error). */
+  incompleteReason?: string;
 }
 
 interface RequestOptions {
@@ -99,7 +113,151 @@ async function handleGitHubError(response: Response, notFoundMessage?: string): 
   throw upstreamError(`GitHub request failed with status ${status}.`, detail ? [detail] : undefined);
 }
 
-/** Get the repository metadata, resolved branch ref and its recursive file tree. */
+function isFatalFetchError(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    (error.code === 'RATE_LIMITED' || error.code === 'UNAUTHORIZED')
+  );
+}
+
+async function fetchTree(
+  repoPath: string,
+  sha: string,
+  token: string | undefined,
+  recursive: boolean,
+): Promise<TreeResponse> {
+  const query = recursive ? '?recursive=1' : '';
+  const response = await githubRequest(`${repoPath}/git/trees/${encodeURIComponent(sha)}${query}`, token, {
+    notFoundMessage: 'Could not read the file tree.',
+  });
+  const data = (await response.json()) as { tree?: RawTreeEntry[]; truncated?: boolean };
+  return { entries: data.tree ?? [], truncated: Boolean(data.truncated) };
+}
+
+function finishEntries(entries: TreeEntry[]): TreeEntry[] {
+  const seen = new Set<string>();
+  return entries
+    .filter((entry) => {
+      if (seen.has(entry.path)) return false;
+      seen.add(entry.path);
+      return true;
+    })
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * GitHub caps a single recursive tree response (~100k entries / 7 MB) for huge
+ * repositories such as the Linux kernel. The returned list is alphabetical, so
+ * every directory after the cut-off point silently disappears. Directories that
+ * came back in full are reused; only the uncovered ones are read again, one
+ * subtree at a time. A subtree that is itself truncated is expanded by walking
+ * its children. This keeps the extra API calls small (tens, not thousands) while
+ * still finding source files that the truncated response omitted.
+ */
+async function enumerateTruncatedTree(
+  repoPath: string,
+  rootSha: string,
+  partial: TreeResponse,
+  token?: string,
+): Promise<{ entries: TreeEntry[]; complete: boolean; reason?: string }> {
+  const entries: TreeEntry[] = partial.entries.map((entry) => ({
+    path: entry.path,
+    size: entry.size,
+    type: entry.type,
+  }));
+
+  const knownDirs = new Map<string, string>();
+  for (const entry of partial.entries) {
+    if (entry.type === 'tree' && entry.sha) knownDirs.set(entry.path, entry.sha);
+  }
+  const lastPath = partial.entries.at(-1)?.path ?? '';
+  const isBoundary = (path: string) =>
+    Boolean(lastPath) && (lastPath === path || lastPath.startsWith(`${path}/`));
+  const needsEnumeration = (path: string) => !knownDirs.has(path) || isBoundary(path);
+
+  const queue: Array<{ sha: string; prefix: string }> = [];
+  let requests = 1; // the recursive call that produced `partial`
+  let reason: string | undefined;
+
+  try {
+    const root = await fetchTree(repoPath, rootSha, token, false);
+    requests += 1;
+    for (const entry of root.entries) {
+      if (entry.type === 'blob') {
+        entries.push({ path: entry.path, size: entry.size, type: entry.type });
+      } else if (entry.type === 'tree' && entry.sha && needsEnumeration(entry.path)) {
+        queue.push({ sha: entry.sha, prefix: entry.path });
+      }
+    }
+  } catch (error) {
+    if (isFatalFetchError(error)) throw error;
+    return {
+      entries: finishEntries(entries),
+      complete: false,
+      reason: 'Could not re-read the repository tree; analysis used the available paths.',
+    };
+  }
+
+  const expanded = new Set<string>();
+  while (queue.length > 0 && !reason) {
+    if (requests + Math.min(queue.length, TREE_CONCURRENCY) > MAX_TREE_REQUESTS) {
+      reason = `Stopped after ${MAX_TREE_REQUESTS} tree requests while enumerating this repository.`;
+      break;
+    }
+
+    const batch = queue.splice(0, TREE_CONCURRENCY);
+    const results = await Promise.allSettled(
+      batch.map(async (node) => {
+        requests += 1;
+        return { node, tree: await fetchTree(repoPath, node.sha, token, true) };
+      }),
+    );
+
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        if (isFatalFetchError(result.reason)) throw result.reason;
+        reason = 'Could not read every directory; analysis used the available paths.';
+        continue;
+      }
+
+      const { node, tree } = result.value;
+      if (expanded.has(node.prefix)) continue;
+      expanded.add(node.prefix);
+
+      if (!tree.truncated) {
+        for (const entry of tree.entries) {
+          entries.push({
+            path: node.prefix ? `${node.prefix}/${entry.path}` : entry.path,
+            size: entry.size,
+            type: entry.type,
+          });
+        }
+        continue;
+      }
+
+      // A very large subtree is also truncated: expand one level and retry its children.
+      try {
+        requests += 1;
+        const children = await fetchTree(repoPath, node.sha, token, false);
+        for (const entry of children.entries) {
+          const path = node.prefix ? `${node.prefix}/${entry.path}` : entry.path;
+          if (entry.type === 'tree' && entry.sha && needsEnumeration(path)) {
+            queue.push({ sha: entry.sha, prefix: path });
+          } else if (entry.type === 'blob') {
+            entries.push({ path, size: entry.size, type: entry.type });
+          }
+        }
+      } catch (error) {
+        if (isFatalFetchError(error)) throw error;
+        reason = 'Could not read every directory; analysis used the available paths.';
+      }
+    }
+  }
+
+  return { entries: finishEntries(entries), complete: !reason, reason };
+}
+
+/** Get the repository metadata, resolved branch ref and its complete file tree. */
 export async function fetchRepositoryTree(
   owner: string,
   name: string,
@@ -122,22 +280,31 @@ export async function fetchRepositoryTree(
     throw upstreamError(`GitHub did not return a commit SHA for branch "${ref}".`);
   }
 
-  const treeResponse = await githubRequest(
-    `${repoPath}/git/trees/${encodeURIComponent(sha)}?recursive=1`,
-    token,
-    { notFoundMessage: `Could not read the file tree of ${owner}/${name}.` },
-  );
-  const treeData = (await treeResponse.json()) as { tree?: TreeEntry[]; truncated?: boolean };
-
-  return {
-    ref,
-    isPrivate: Boolean(metadata.private),
-    entries: (treeData.tree ?? []).map((entry) => ({
+  const partial = await fetchTree(repoPath, sha, token, true);
+  let tree: { entries: TreeEntry[]; truncated: boolean; reason?: string } = {
+    entries: partial.entries.map((entry) => ({
       path: entry.path,
       size: entry.size,
       type: entry.type,
     })),
-    truncated: Boolean(treeData.truncated),
+    truncated: partial.truncated,
+  };
+
+  if (partial.truncated) {
+    const expanded = await enumerateTruncatedTree(repoPath, sha, partial, token);
+    tree = {
+      entries: expanded.entries,
+      truncated: !expanded.complete,
+      reason: expanded.reason,
+    };
+  }
+
+  return {
+    ref,
+    isPrivate: Boolean(metadata.private),
+    entries: tree.entries,
+    truncated: tree.truncated,
+    incompleteReason: tree.reason,
   };
 }
 
@@ -158,6 +325,10 @@ function decodeContent(raw: string): string {
   return raw;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function fetchFile(
   owner: string,
   name: string,
@@ -166,44 +337,49 @@ async function fetchFile(
   token?: string,
 ): Promise<InternalFile> {
   const encodedPath = entry.path.split('/').map(encodeURIComponent).join('/');
-  if (!token) {
-    const url =
-      `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(name)}` +
-      `/${encodeURIComponent(ref)}/${encodedPath}`;
-    let response: Response;
+  const request = (): Promise<Response> => {
+    if (!token) {
+      const url =
+        `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(name)}` +
+        `/${encodeURIComponent(ref)}/${encodedPath}`;
+      return fetch(url, { headers: { 'User-Agent': 'RepoVision' } });
+    }
+    const requestPath =
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodedPath}` +
+      `?ref=${encodeURIComponent(ref)}`;
+    return githubRequest(requestPath, token, {
+      accept: 'application/vnd.github.raw+json',
+      notFoundMessage: `File ${entry.path} was not found.`,
+    });
+  };
+
+  // The raw host throttles bursts (429) and occasionally fails with 5xx. Retry a
+  // few times with backoff instead of dropping the file from the analysis.
+  let response: Response | undefined;
+  for (let attempt = 0; attempt <= FILE_FETCH_RETRIES; attempt += 1) {
     try {
-      response = await fetch(url, { headers: { 'User-Agent': 'RepoVision' } });
-    } catch {
-      throw upstreamError(`Could not fetch ${entry.path}. Check your network connection.`);
+      response = await request();
+    } catch (error) {
+      if (attempt === FILE_FETCH_RETRIES || isFatalFetchError(error)) throw error;
+      await sleep(300 * 2 ** attempt);
+      continue;
     }
-    if (!response.ok) {
-      throw upstreamError(`Could not fetch ${entry.path} (HTTP ${response.status}).`);
-    }
-    return {
-      path: entry.path,
-      content: decodeContent(await response.text()),
-      language: languageForPath(entry.path),
-    };
+    if (response.ok || (response.status !== 429 && response.status < 500)) break;
+    if (attempt === FILE_FETCH_RETRIES) break;
+    await sleep(300 * 2 ** attempt);
   }
-  const requestPath =
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodedPath}` +
-    `?ref=${encodeURIComponent(ref)}`;
-  const response = await githubRequest(requestPath, token, {
-    accept: 'application/vnd.github.raw+json',
-    notFoundMessage: `File ${entry.path} was not found.`,
-  });
+
+  if (!response) {
+    throw upstreamError(`Could not fetch ${entry.path}. Check your network connection.`);
+  }
+  if (!response.ok) {
+    throw upstreamError(`Could not fetch ${entry.path} (HTTP ${response.status}).`);
+  }
   return {
     path: entry.path,
     content: decodeContent(await response.text()),
     language: languageForPath(entry.path),
   };
-}
-
-function isFatalFetchError(error: unknown): boolean {
-  return (
-    error instanceof AppError &&
-    (error.code === 'RATE_LIMITED' || error.code === 'UNAUTHORIZED')
-  );
 }
 
 /** Fetch supported files in small batches. Individual file failures become warnings. */
@@ -249,6 +425,7 @@ export async function fetchSupportedFiles(
   }
 
   const files: InternalFile[] = [];
+  const failures: string[] = [];
   let fetchedBytes = 0;
   for (let index = 0; index < selected.length; index += config.concurrency) {
     const batch = selected.slice(index, index + config.concurrency);
@@ -258,7 +435,6 @@ export async function fetchSupportedFiles(
 
     for (let position = 0; position < results.length; position += 1) {
       const result = results[position]!;
-      const entry = batch[position]!;
       if (result.status === 'fulfilled') {
         const size = Buffer.byteLength(result.value.content, 'utf8');
         if (fetchedBytes + size > config.maxTotalBytes) {
@@ -270,10 +446,21 @@ export async function fetchSupportedFiles(
       } else if (isFatalFetchError(result.reason)) {
         throw result.reason;
       } else {
-        const message = result.reason instanceof Error ? result.reason.message : 'unknown error';
-        warnings.push(`Skipped ${entry.path}: ${message}`);
+        failures.push(result.reason instanceof Error ? result.reason.message : 'unknown error');
       }
     }
+  }
+
+  // One summary line per failure class keeps the UI readable for large repos.
+  const throttled = failures.filter((message) => /HTTP 429|rate.limit/i.test(message)).length;
+  const other = failures.length - throttled;
+  if (throttled > 0) {
+    warnings.push(
+      `Skipped ${throttled} file(s) because GitHub rate-limited downloads. Try again later or supply a token.`,
+    );
+  }
+  if (other > 0) {
+    warnings.push(`Skipped ${other} file(s) because their contents could not be fetched.`);
   }
 
   return { files, warnings };
