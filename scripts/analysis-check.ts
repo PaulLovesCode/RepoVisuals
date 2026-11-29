@@ -8,6 +8,12 @@ import { buildGraph } from '../server/src/analyzer/graphBuilder.ts';
 import { resolveImport } from '../server/src/analyzer/dependencyResolver.ts';
 import { analysisRateLimit } from '../server/src/middleware/rateLimit.ts';
 import { buildDiagram } from '../server/src/services/diagram.service.ts';
+import { parseDiffTarget } from '../server/src/services/diffImpact.service.ts';
+import { answerCodebaseQuestion } from '../server/src/services/ask.service.ts';
+import { buildArchitectureMarkdown } from '../client/src/utils/diagramExport.ts';
+import { buildBragAdStory } from '../client/src/utils/bragAdStory.ts';
+import { buildVoiceoverScript } from '../client/src/services/bragVideo.ts';
+import { computeRepoInsights } from '../client/src/utils/repoInsights.ts';
 import type { RepositoryRef } from '../shared/graph.types';
 
 const repository: RepositoryRef = {
@@ -157,8 +163,12 @@ const staticDiagram = await buildDiagram(flowGraph, repository);
 assert.equal(staticDiagram.source, 'static');
 assert.ok(staticDiagram.nodes.length > 0);
 assert.ok(staticDiagram.nodes.every((node) => node.paths.every((path) => flowGraph.nodes.some((item) => item.path === path))));
+assert.ok(staticDiagram.nodes.every((node) => Boolean(node.tagline)));
+assert.ok(Array.isArray(staticDiagram.walkthrough) && staticDiagram.walkthrough.length > 0);
 assert.match(staticDiagram.mermaid, /^flowchart TD/);
-assert.match(staticDiagram.mermaid, /click n0 href "https:\/\/github\.com\/demo\/app\/blob\/main\//);
+assert.match(staticDiagram.mermaid, /\(\("Developer"\)\)/);
+assert.match(staticDiagram.mermaid, /\[users\.ts\]/);
+assert.match(staticDiagram.mermaid, /click n\d+ href "https:\/\/github\.com\/demo\/app\/blob\/main\//);
 
 // Gemini may name and group, but invented paths are rejected and semantic labels are kept.
 process.env.GEMINI_API_KEY = 'self-check-key';
@@ -168,10 +178,15 @@ globalThis.fetch = (async () => ({
   json: async () => ({
     candidates: [{ content: { parts: [{ text: JSON.stringify({
       summary: 'Three real areas connect through imports.',
+      overview: 'A simple demo API that serves user records.',
+      walkthrough: [
+        { id: 's1', title: 'Request arrives at User API', explanation: 'The route accepts requests for users.', nodeIds: ['api', 'fake'], nextLabel: 'passes to' },
+        { id: 's2', title: 'Service loads data', explanation: 'User service reads from User model.', nodeIds: ['svc', 'model'] },
+      ],
       nodes: [
-        { id: 'api', label: 'User API', description: 'Routes', kind: 'entry', group: 'Backend', shape: 'rounded', paths: ['src/routes/users.ts'] },
-        { id: 'svc', label: 'User service', description: 'Logic', kind: 'service', group: 'Backend', shape: 'box', paths: ['src/services/userService.ts'] },
-        { id: 'model', label: 'User model', description: 'Data', kind: 'data', group: 'Storage', shape: 'cylinder', paths: ['src/models/User.ts'] },
+        { id: 'api', label: 'User API', tagline: 'Receives HTTP user requests', description: 'Routes', kind: 'entry', group: 'Backend', shape: 'rounded', paths: ['src/routes/users.ts'] },
+        { id: 'svc', label: 'User service', tagline: 'Runs user business logic', description: 'Logic', kind: 'service', group: 'Backend', shape: 'box', paths: ['src/services/userService.ts'] },
+        { id: 'model', label: 'User model', tagline: 'Stores user records', description: 'Data', kind: 'data', group: 'Storage', shape: 'cylinder', paths: ['src/models/User.ts'] },
         { id: 'fake', label: 'Ghost', description: 'Not real', kind: 'group', paths: ['src/ghost.ts'] },
       ],
       edges: [
@@ -189,6 +204,10 @@ else process.env.GEMINI_API_KEY = originalKey;
 assert.equal(aiDiagram.source, 'gemini');
 assert.equal(aiDiagram.nodes.length, 3);
 assert.ok(!aiDiagram.nodes.some((node) => node.id === 'fake'));
+assert.equal(aiDiagram.nodes[0]?.tagline, 'Receives HTTP user requests');
+assert.equal(aiDiagram.walkthrough?.length, 2);
+assert.deepEqual(aiDiagram.walkthrough?.[0]?.nodeIds, ['api']);
+assert.match(aiDiagram.mermaid, /User API<br\/>\[users\.ts\]/);
 assert.deepEqual(
   aiDiagram.edges.map((edge) => `${edge.source}>${edge.target}:${edge.relation}`).sort(),
   ['api>svc:imports', 'svc>model:uses_model'],
@@ -279,5 +298,105 @@ for (let index = 0; index < 4; index += 1) {
 }
 assert.equal(allowed, 3);
 assert.equal(limited.length, 1);
+
+// Client insights & ARCHITECTURE.md export helpers work deterministically.
+const insights = computeRepoInsights({
+  diagram: aiDiagram,
+  files: [
+    { path: 'src/routes/users.ts', language: 'typescript', size: 100, symbolCount: 1, importCount: 1 },
+    { path: 'src/services/userService.ts', language: 'typescript', size: 120, symbolCount: 2, importCount: 1 },
+  ],
+  symbols: [
+    { id: 'sym:1', name: 'GET /users', kind: 'api_route', file: 'src/routes/users.ts', location: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 20 }, exported: true },
+  ],
+});
+assert.equal(insights.languages[0]?.language, 'typescript');
+assert.equal(insights.languages[0]?.percent, 100);
+assert.equal(insights.hotspots[0]?.path, 'src/services/userService.ts');
+assert.equal(insights.diagramHubs[0]?.node.id, 'svc');
+assert.equal(insights.routes.length, 1);
+const archMd = buildArchitectureMarkdown(aiDiagram);
+assert.match(archMd, /^# demo\/app Architecture/);
+assert.match(archMd, /```mermaid/);
+assert.match(archMd, /## Guided Walkthrough/);
+
+const adStory = buildBragAdStory({
+  summary: {
+    id: 'a1',
+    repository,
+    status: 'complete',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    stats: { files: 3, symbols: 5, dependencies: 2, externalDependencies: 0, architectureModules: 2 },
+    warnings: [],
+  },
+  diagram: aiDiagram,
+  overview: analyzeOverview(flowGraph),
+});
+assert.equal(adStory.repoName, 'app');
+assert.ok(adStory.audience.length > 0);
+assert.ok(adStory.problemPoints.length === 3);
+assert.equal(adStory.flowSteps.length, 2);
+
+const voiceScript = buildVoiceoverScript({
+  summary: {
+    id: 'a1',
+    repository,
+    status: 'complete',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    stats: { files: 3, symbols: 5, dependencies: 2, externalDependencies: 0, architectureModules: 2 },
+    warnings: [],
+  },
+  diagram: aiDiagram,
+  overview: analyzeOverview(flowGraph),
+});
+assert.match(voiceScript, /Built for .*app/i);
+
+// PR / Commit target parsing
+assert.deepEqual(parseDiffTarget('https://github.com/octocat/hello/pull/42', 'demo', 'app'), {
+  refType: 'pr',
+  owner: 'octocat',
+  repo: 'hello',
+  ref: '42',
+});
+assert.deepEqual(parseDiffTarget('https://github.com/octocat/hello/commit/abcdef1234', 'demo', 'app'), {
+  refType: 'commit',
+  owner: 'octocat',
+  repo: 'hello',
+  ref: 'abcdef1234',
+});
+assert.deepEqual(parseDiffTarget('#19', 'demo', 'app'), {
+  refType: 'pr',
+  owner: 'demo',
+  repo: 'app',
+  ref: '19',
+});
+
+// Evidence-grounded Ask the Codebase static fallback
+delete process.env.GEMINI_API_KEY;
+const askResult = await answerCodebaseQuestion(
+  {
+    id: 'a1',
+    createdAt: Date.now(),
+    isPrivate: false,
+    summary: {
+      id: 'a1',
+      repository,
+      status: 'complete',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      stats: { files: 3, symbols: 5, dependencies: 2, externalDependencies: 0, architectureModules: 2 },
+      warnings: [],
+    },
+    graph: flowGraph,
+    overview: analyzeOverview(flowGraph),
+    flows,
+    diagram: aiDiagram,
+    sources: new Map(),
+  },
+  'Where is the user route handled?',
+);
+if (originalKey !== undefined) process.env.GEMINI_API_KEY = originalKey;
+assert.equal(askResult.source, 'static');
+assert.ok(askResult.answer.length > 0);
+assert.ok(askResult.citations.some((c) => c.path === 'src/routes/users.ts'));
 
 console.log('analysis self-check: PASS');

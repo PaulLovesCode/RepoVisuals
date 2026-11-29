@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 260" width="1120" height="260" role="img" aria-label="RepoVision Architecture Pipeline">
+  <rect width="1120" height="260" rx="14" fill="#F7F6F3" stroke="#DEE1E5" stroke-width="1.5"/>
+  <text x="28" y="34" fill="#787774" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.4">
+    END-TO-END ARCHITECTURE &amp; TRUST PIPELINE
+  </text>
+
+  <!-- Stage 1 -->
+  <g transform="translate(28, 56)">
+    <rect width="236" height="176" rx="10" fill="#FFFFFF" stroke="#DEE1E5" stroke-width="1.5"/>
+    <rect x="16" y="16" width="66" height="20" rx="10" fill="#DBEAFE"/>
+    <text x="49" y="30" text-anchor="middle" fill="#1E3A8A" font-family="ui-monospace, monospace" font-size="10" font-weight="700">1. INGEST</text>
+    <text x="16" y="60" fill="#111111" font-family="Inter, sans-serif" font-size="15" font-weight="700">GitHub Fetcher</text>
+    <text x="16" y="84" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• Repo tree + README</text>
+    <text x="16" y="104" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• Raw host + MYK PAT</text>
+    <text x="16" y="124" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• PR / Commit diff API</text>
+    <text x="16" y="156" fill="#787774" font-family="ui-monospace, monospace" font-size="10">github.service.ts</text>
+  </g>
+
+  <!-- Arrow 1->2 -->
+  <line x1="264" y1="144" x2="296" y2="144" stroke="#9AA1AA" stroke-width="2"/>
+  <polygon points="292,139 292,149 302,144" fill="#9AA1AA"/>
+
+  <!-- Stage 2 -->
+  <g transform="translate(302, 56)">
+    <rect width="244" height="176" rx="10" fill="#FFFFFF" stroke="#DEE1E5" stroke-width="1.5"/>
+    <rect x="16" y="16" width="74" height="20" rx="10" fill="#D1FAE5"/>
+    <text x="53" y="30" text-anchor="middle" fill="#064E3B" font-family="ui-monospace, monospace" font-size="10" font-weight="700">2. PARSE</text>
+    <text x="16" y="60" fill="#111111" font-family="Inter, sans-serif" font-size="15" font-weight="700">AST &amp; Graph Engine</text>
+    <text x="16" y="84" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• TypeScript Compiler API</text>
+    <text x="16" y="104" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• JS/TS + Python symbols</text>
+    <text x="16" y="124" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• 4-level reverse BFS impact</text>
+    <text x="16" y="156" fill="#787774" font-family="ui-monospace, monospace" font-size="10">graphBuilder · impactAnalyzer</text>
+  </g>
+
+  <!-- Arrow 2->3 -->
+  <line x1="546" y1="144" x2="578" y2="144" stroke="#9AA1AA" stroke-width="2"/>
+  <polygon points="574,139 574,149 584,144" fill="#9AA1AA"/>
+
+  <!-- Stage 3 -->
+  <g transform="translate(584, 56)">
+    <rect width="244" height="176" rx="10" fill="#FFFFFF" stroke="#DEE1E5" stroke-width="1.5"/>
+    <rect x="16" y="16" width="90" height="20" rx="10" fill="#EDE9FE"/>
+    <text x="61" y="30" text-anchor="middle" fill="#4C1D95" font-family="ui-monospace, monospace" font-size="10" font-weight="700">3. VALIDATE</text>
+    <text x="16" y="60" fill="#111111" font-family="Inter, sans-serif" font-size="15" font-weight="700">Grounded Gemini AI</text>
+    <text x="16" y="84" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• EvidencePack prompt only</text>
+    <text x="16" y="104" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• Discards unverified paths</text>
+    <text x="16" y="124" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">• Deterministic static fallback</text>
+    <text x="16" y="156" fill="#787774" font-family="ui-monospace, monospace" font-size="10">diagram.service · ask.service</text>
+  </g>
+
+  <!-- Arrow 3->4 -->
+  <line x1="828" y1="144" x2="860" y2="144" stroke="#9AA1AA" stroke-width="2"/>
+  <polygon points="856,139 856,149 866,144" fill="#9AA1AA"/>
+
+  <!-- Stage 4 -->
+  <g transform="translate(866, 56)">
+    <rect width="226" height="176" rx="10" fill="#111111"/>
+    <rect x="16" y="16" width="88" height="20" rx="10" fill="#FEF3C7"/>
+    <text x="60" y="30" text-anchor="middle" fill="#78350F" font-family="ui-monospace, monospace" font-size="10" font-weight="700">4. EXPLORE</text>
+    <text x="16" y="60" fill="#FFFFFF" font-family="Inter, sans-serif" font-size="15" font-weight="700">React Workspace</text>
+    <text x="16" y="84" fill="#CBD5E1" font-family="Inter, sans-serif" font-size="12">• Mermaid + Flow Focus</text>
+    <text x="16" y="104" fill="#CBD5E1" font-family="Inter, sans-serif" font-size="12">• Monaco + PR Pie Chart</text>
+    <text x="16" y="124" fill="#CBD5E1" font-family="Inter, sans-serif" font-size="12">• X-Ray + 15s Brag Video</text>
+    <text x="16" y="156" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">Workspace.tsx · DiagramCanvas</text>
+  </g>
+</svg>

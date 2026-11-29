@@ -238,6 +238,8 @@ export interface ApiFlow {
 export interface DiagramNode {
   id: string;
   label: string;
+  /** Short 4-9 word plain-language role shown inside the flowchart box. */
+  tagline?: string;
   /** Plain-language note written by Gemini, or derived from static evidence. */
   description: string;
   kind: 'entry' | 'ui' | 'service' | 'data' | 'config' | 'test' | 'group';
@@ -258,10 +260,31 @@ export interface DiagramEdge {
   style?: 'solid' | 'dashed';
 }
 
+/** One plain-language step in a flowchart-style walkthrough of the repository. */
+export interface DiagramStep {
+  id: string;
+  title: string;
+  /** Plain, everyday developer language explaining what happens in this step and why. */
+  explanation: string;
+  /** Diagram node IDs involved in this step. */
+  nodeIds: string[];
+  /** Short connecting verb phrase leading into the next step. */
+  nextLabel?: string;
+}
+
 /** GitDiagram-style view: one generated flowchart plus its plain-language overview. */
 export interface RepoDiagram {
   repository: RepositoryRef;
+  /** Short architecture summary (2–4 sentences). */
   summary: string;
+  /**
+   * Detailed, plain-language explanation of what the project is and what its
+   * author built, written for a developer who has never seen the repository.
+   * Optional for backward compatibility with analyses stored before this field.
+   */
+  overview?: string;
+  /** Ordered, plain-language walkthrough steps that explain the repo end-to-end. */
+  walkthrough?: DiagramStep[];
   /** `gemini` when the AI response passed validation, otherwise `static`. */
   source: 'gemini' | 'static';
   nodes: DiagramNode[];
@@ -281,6 +304,52 @@ export interface AnalyzeResponse {
   summary: AnalysisSummary;
   graph: AnalysisGraph;
   diagram: RepoDiagram;
+}
+
+/* ---------- PR / Commit Diff Blast-Radius ---------- */
+export interface DiffChangedFile {
+  path: string;
+  status: 'added' | 'modified' | 'removed' | 'renamed';
+  additions: number;
+  deletions: number;
+  author?: string;
+}
+
+export interface ContributorSummary {
+  login: string;
+  avatarUrl?: string;
+  commits: number;
+  additions: number;
+  deletions: number;
+  files: string[];
+  role?: string;
+}
+
+export interface DiffBlastRadiusResult {
+  refType: 'pr' | 'commit';
+  refLabel: string;
+  title: string;
+  url: string;
+  changedFiles: DiffChangedFile[];
+  modifiedNodeIds: string[];
+  impactedNodeIds: string[];
+  impactedPaths: string[];
+  contributors: ContributorSummary[];
+}
+
+/* ---------- Evidence-Grounded Ask the Codebase ---------- */
+export interface AskCodebaseCitation {
+  path: string;
+  nodeId?: string;
+  reason?: string;
+}
+
+export interface AskCodebaseResponse {
+  question: string;
+  answer: string;
+  source: 'gemini' | 'static';
+  citations: AskCodebaseCitation[];
+  highlightedNodeIds: string[];
 }
 
 /* ---------- API error envelope ---------- */

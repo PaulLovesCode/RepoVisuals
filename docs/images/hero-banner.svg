@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="RepoVision — Don't just read code. Understand how it works.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="55%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="22%" cy="28%" r="45%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="82%" cy="72%" r="45%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#FFFFFF" fill-opacity="0.08"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="320" rx="16" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="16" fill="url(#dots)"/>
+  <rect width="1200" height="320" rx="16" fill="url(#glow1)"/>
+  <rect width="1200" height="320" rx="16" fill="url(#glow2)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="15.25" fill="none" stroke="#334155" stroke-width="1.5"/>
+
+  <!-- Left: Brand Mark + Title -->
+  <g transform="translate(68, 72)">
+    <rect x="0" y="0" width="20" height="20" rx="3" fill="none" stroke="#94A3B8" stroke-width="2.2"/>
+    <rect x="28" y="0" width="20" height="20" rx="3" fill="none" stroke="#94A3B8" stroke-width="2.2"/>
+    <rect x="0" y="28" width="20" height="20" rx="3" fill="none" stroke="#94A3B8" stroke-width="2.2"/>
+    <rect x="28" y="28" width="20" height="20" rx="3" fill="#F8FAFC"/>
+    <line x1="20" y1="10" x2="28" y2="10" stroke="#64748B" stroke-width="2"/>
+    <line x1="10" y1="20" x2="10" y2="28" stroke="#64748B" stroke-width="2"/>
+    <line x1="38" y1="20" x2="38" y2="28" stroke="#64748B" stroke-width="2"/>
+
+    <text x="68" y="34" fill="#F8FAFC" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="38" font-weight="800" letter-spacing="-0.02em">RepoVision</text>
+  </g>
+
+  <text x="68" y="164" fill="#CBD5E1" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="22" font-weight="500">
+    Don't just read code. Understand how it works.
+  </text>
+  <text x="68" y="198" fill="#94A3B8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="14">
+    Evidence-grounded architecture flowcharts, PR blast-radius &amp; contributor pie charts,
+  </text>
+  <text x="68" y="218" fill="#94A3B8" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="14">
+    codebase Q&amp;A, Architecture X-Ray, and 15s in-browser product commercials.
+  </text>
+
+  <!-- Feature Pills -->
+  <g transform="translate(68, 246)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">
+    <rect x="0" y="0" width="122" height="26" rx="13" fill="#1E293B" stroke="#475569"/>
+    <text x="61" y="17" text-anchor="middle" fill="#E2E8F0">AST + MERMAID</text>
+
+    <rect x="132" y="0" width="138" height="26" rx="13" fill="#451A03" stroke="#F59E0B" stroke-opacity="0.6"/>
+    <text x="201" y="17" text-anchor="middle" fill="#FCD34D">PR BLAST-RADIUS</text>
+
+    <rect x="280" y="0" width="124" height="26" rx="13" fill="#064E3B" stroke="#10B981" stroke-opacity="0.6"/>
+    <text x="342" y="17" text-anchor="middle" fill="#6EE7B7">ASK CODEBASE</text>
+
+    <rect x="414" y="0" width="122" height="26" rx="13" fill="#312E81" stroke="#6366F1" stroke-opacity="0.7"/>
+    <text x="475" y="17" text-anchor="middle" fill="#C7D2FE">15S BRAG VIDEO</text>
+  </g>
+
+  <!-- Right: Mini Interactive Flowchart Motif -->
+  <g transform="translate(760, 44)">
+    <rect x="0" y="0" width="380" height="232" rx="12" fill="#0F172A" fill-opacity="0.85" stroke="#334155"/>
+    <!-- Actor node -->
+    <circle cx="190" cy="36" r="18" fill="#1E3A8A" stroke="#60A5FA" stroke-width="1.5"/>
+    <text x="190" y="40" text-anchor="middle" fill="#DBEAFE" font-family="Inter, sans-serif" font-size="10" font-weight="600">Dev</text>
+
+    <!-- Arrow down -->
+    <line x1="190" y1="54" x2="190" y2="78" stroke="#64748B" stroke-width="1.5"/>
+    <polygon points="186,74 194,74 190,81" fill="#64748B"/>
+
+    <!-- Subgraph box -->
+    <rect x="24" y="82" width="332" height="128" rx="8" fill="#1E293B" fill-opacity="0.55" stroke="#334155" stroke-dasharray="4 3"/>
+    <text x="36" y="98" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="9">CORE ARCHITECTURE</text>
+
+    <!-- Node 1 (Amber modified) -->
+    <rect x="40" y="112" width="132" height="42" rx="6" fill="#451A03" stroke="#F59E0B" stroke-width="1.5"/>
+    <text x="106" y="130" text-anchor="middle" fill="#FEF3C7" font-family="Inter, sans-serif" font-size="11" font-weight="600">API Routes</text>
+    <text x="106" y="144" text-anchor="middle" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="9">[diff.routes.ts]</text>
+
+    <!-- Node 2 (Red impacted) -->
+    <rect x="208" y="112" width="132" height="42" rx="6" fill="#450A0A" stroke="#EF4444" stroke-width="1.5"/>
+    <text x="274" y="130" text-anchor="middle" fill="#FEE2E2" font-family="Inter, sans-serif" font-size="11" font-weight="600">Graph Engine</text>
+    <text x="274" y="144" text-anchor="middle" fill="#FCA5A5" font-family="ui-monospace, monospace" font-size="9">[impactAnalyzer.ts]</text>
+
+    <!-- Connecting arrow -->
+    <line x1="172" y1="133" x2="205" y2="133" stroke="#94A3B8" stroke-width="1.5"/>
+    <polygon points="201,129 201,137 208,133" fill="#94A3B8"/>
+
+    <!-- Mini Contributor Pie inside card -->
+    <g transform="translate(64, 180)">
+      <circle cx="0" cy="0" r="16" fill="#F43F5E"/>
+      <path d="M 0 0 L 0 -16 A 16 16 0 0 1 15 5 Z" fill="#10B981"/>
+      <path d="M 0 0 L 15 5 A 16 16 0 0 1 -10 12 Z" fill="#6366F1"/>
+      <circle cx="0" cy="0" r="8" fill="#0F172A"/>
+      <text x="26" y="-2" fill="#E2E8F0" font-family="Inter, sans-serif" font-size="10" font-weight="600">Contributors</text>
+      <text x="26" y="11" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="9">Click slice → highlight</text>
+    </g>
+  </g>
+</svg>

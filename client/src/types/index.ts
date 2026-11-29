@@ -23,11 +23,17 @@ export type {
   OverviewRelationship,
   DiagramNode,
   DiagramEdge,
+  DiagramStep,
   RepoDiagram,
   ApiFlow,
   ApiFlowStep,
   AnalyzeRequest,
   AnalyzeResponse,
+  DiffChangedFile,
+  ContributorSummary,
+  DiffBlastRadiusResult,
+  AskCodebaseCitation,
+  AskCodebaseResponse,
   ApiError,
 } from '../../../shared/graph.types';
 
