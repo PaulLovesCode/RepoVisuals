@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { bragVideoSupported, generateBragVideo, type BragVideo } from '../../services/bragVideo';
+import {
+  bragVideoSupported,
+  buildVoiceoverScript,
+  generateBragVideo,
+  type BragVideo,
+} from '../../services/bragVideo';
 import type { AnalyzeResponse } from '../../types';
 import { Icon } from './Icons';
 
@@ -16,7 +21,28 @@ export function BragVideoModal({ analysis, onClose }: BragVideoModalProps) {
   const [video, setVideo] = useState<BragVideo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [voiceoverEnabled, setVoiceoverEnabled] = useState(false);
   const latestVideo = useRef<BragVideo | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance === 'function';
+
+  const cancelSpeech = useCallback(() => {
+    if (speechSupported) {
+      window.speechSynthesis.cancel();
+    }
+  }, [speechSupported]);
+
+  const speakAd = useCallback(() => {
+    if (!speechSupported) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(buildVoiceoverScript(analysis));
+    utterance.rate = 1.05;
+    window.speechSynthesis.speak(utterance);
+  }, [analysis, speechSupported]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -63,10 +89,30 @@ export function BragVideoModal({ analysis, onClose }: BragVideoModalProps) {
   }, [onClose]);
 
   useEffect(() => () => {
+    cancelSpeech();
     if (latestVideo.current) URL.revokeObjectURL(latestVideo.current.url);
-  }, []);
+  }, [cancelSpeech]);
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const retry = useCallback(() => {
+    cancelSpeech();
+    setVoiceoverEnabled(false);
+    setAttempt((value) => value + 1);
+  }, [cancelSpeech]);
+
+  const toggleVoiceover = useCallback(() => {
+    if (!speechSupported) return;
+    if (voiceoverEnabled) {
+      setVoiceoverEnabled(false);
+      cancelSpeech();
+      return;
+    }
+    setVoiceoverEnabled(true);
+    speakAd();
+    if (videoRef.current) {
+      videoRef.current.currentTime = 0;
+      void videoRef.current.play().catch(() => {});
+    }
+  }, [cancelSpeech, speakAd, speechSupported, voiceoverEnabled]);
 
   const { owner, name } = analysis.summary.repository;
   const filename = `${owner}-${name}-brag.${video?.extension ?? 'mp4'}`;
@@ -141,18 +187,40 @@ export function BragVideoModal({ analysis, onClose }: BragVideoModalProps) {
           {status === 'done' && video && (
             <>
               <video
+                ref={videoRef}
                 src={video.url}
                 controls
                 autoPlay
                 loop
                 playsInline
+                onPlay={() => {
+                  if (voiceoverEnabled && speechSupported && !window.speechSynthesis.speaking) {
+                    speakAd();
+                  }
+                }}
+                onPause={cancelSpeech}
                 className="aspect-video w-full rounded-lg bg-black"
               />
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[11px] text-[#787774]">
-                  {video.durationSeconds}s · {Math.max(1, Math.round(video.blob.size / 1_000_000))} MB · ready to share
+                  {video.durationSeconds}s · {Math.max(1, Math.round(video.blob.size / 1_000_000))} MB
+                  {video.hasAudio ? ' · with soundtrack' : ''} · ready to share
                 </p>
                 <div className="flex items-center gap-2">
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      onClick={toggleVoiceover}
+                      aria-pressed={voiceoverEnabled}
+                      className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        voiceoverEnabled
+                          ? 'border-[#111111] bg-[#111111] text-white hover:bg-[#2F3437]'
+                          : 'border-[#EAEAEA] bg-white text-[#2F3437] hover:bg-[#F7F6F3]'
+                      }`}
+                    >
+                      {voiceoverEnabled ? 'Mute voice' : 'Speak ad'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={retry}

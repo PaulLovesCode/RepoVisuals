@@ -29,6 +29,11 @@ export type {
   ApiFlowStep,
   AnalyzeRequest,
   AnalyzeResponse,
+  DiffChangedFile,
+  ContributorSummary,
+  DiffBlastRadiusResult,
+  AskCodebaseCitation,
+  AskCodebaseResponse,
   ApiError,
 } from '../../../shared/graph.types';
 

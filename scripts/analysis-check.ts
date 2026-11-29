@@ -8,8 +8,11 @@ import { buildGraph } from '../server/src/analyzer/graphBuilder.ts';
 import { resolveImport } from '../server/src/analyzer/dependencyResolver.ts';
 import { analysisRateLimit } from '../server/src/middleware/rateLimit.ts';
 import { buildDiagram } from '../server/src/services/diagram.service.ts';
+import { parseDiffTarget } from '../server/src/services/diffImpact.service.ts';
+import { answerCodebaseQuestion } from '../server/src/services/ask.service.ts';
 import { buildArchitectureMarkdown } from '../client/src/utils/diagramExport.ts';
 import { buildBragAdStory } from '../client/src/utils/bragAdStory.ts';
+import { buildVoiceoverScript } from '../client/src/services/bragVideo.ts';
 import { computeRepoInsights } from '../client/src/utils/repoInsights.ts';
 import type { RepositoryRef } from '../shared/graph.types';
 
@@ -333,5 +336,67 @@ assert.equal(adStory.repoName, 'app');
 assert.ok(adStory.audience.length > 0);
 assert.ok(adStory.problemPoints.length === 3);
 assert.equal(adStory.flowSteps.length, 2);
+
+const voiceScript = buildVoiceoverScript({
+  summary: {
+    id: 'a1',
+    repository,
+    status: 'complete',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    stats: { files: 3, symbols: 5, dependencies: 2, externalDependencies: 0, architectureModules: 2 },
+    warnings: [],
+  },
+  diagram: aiDiagram,
+  overview: analyzeOverview(flowGraph),
+});
+assert.match(voiceScript, /Built for .*app/i);
+
+// PR / Commit target parsing
+assert.deepEqual(parseDiffTarget('https://github.com/octocat/hello/pull/42', 'demo', 'app'), {
+  refType: 'pr',
+  owner: 'octocat',
+  repo: 'hello',
+  ref: '42',
+});
+assert.deepEqual(parseDiffTarget('https://github.com/octocat/hello/commit/abcdef1234', 'demo', 'app'), {
+  refType: 'commit',
+  owner: 'octocat',
+  repo: 'hello',
+  ref: 'abcdef1234',
+});
+assert.deepEqual(parseDiffTarget('#19', 'demo', 'app'), {
+  refType: 'pr',
+  owner: 'demo',
+  repo: 'app',
+  ref: '19',
+});
+
+// Evidence-grounded Ask the Codebase static fallback
+delete process.env.GEMINI_API_KEY;
+const askResult = await answerCodebaseQuestion(
+  {
+    id: 'a1',
+    createdAt: Date.now(),
+    isPrivate: false,
+    summary: {
+      id: 'a1',
+      repository,
+      status: 'complete',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      stats: { files: 3, symbols: 5, dependencies: 2, externalDependencies: 0, architectureModules: 2 },
+      warnings: [],
+    },
+    graph: flowGraph,
+    overview: analyzeOverview(flowGraph),
+    flows,
+    diagram: aiDiagram,
+    sources: new Map(),
+  },
+  'Where is the user route handled?',
+);
+if (originalKey !== undefined) process.env.GEMINI_API_KEY = originalKey;
+assert.equal(askResult.source, 'static');
+assert.ok(askResult.answer.length > 0);
+assert.ok(askResult.citations.some((c) => c.path === 'src/routes/users.ts'));
 
 console.log('analysis self-check: PASS');

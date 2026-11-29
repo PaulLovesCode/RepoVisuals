@@ -5,6 +5,8 @@ import { ExportMenu } from '../components/common/ExportMenu';
 import { Icon } from '../components/common/Icons';
 import { StatusPill } from '../components/common/StatusPill';
 import { SourceCodeViewer } from '../components/editor/SourceCodeViewer';
+import { AskCodebasePanel } from '../components/explorer/AskCodebasePanel';
+import { DiffBlastPanel } from '../components/explorer/DiffBlastPanel';
 import { ImpactAnalysisPanel } from '../components/explorer/ImpactAnalysisPanel';
 import { RepoXrayModal } from '../components/explorer/RepoXrayModal';
 import { WalkthroughPanel } from '../components/explorer/WalkthroughPanel';
@@ -77,10 +79,16 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [fullSummary, setFullSummary] = useState(false);
-  const [guideOpen, setGuideOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  const [leftPanel, setLeftPanel] = useState<'guide' | 'diff' | 'ask' | null>(() =>
+    typeof window !== 'undefined' && window.innerWidth >= 1024 ? 'guide' : null,
   );
   const [activeStepIndex, setActiveStepIndex] = useState<number | null>(null);
+  const [askHighlightIds, setAskHighlightIds] = useState<string[]>([]);
+  const [diffHighlight, setDiffHighlight] = useState<{ modifiedIds: string[]; impactedIds: string[] }>({
+    modifiedIds: [],
+    impactedIds: [],
+  });
+  const [contributorHighlightIds, setContributorHighlightIds] = useState<string[]>([]);
   const [warningDismissed, setWarningDismissed] = useState(false);
   const [copied, setCopied] = useState<'link' | null>(null);
   const [bragOpen, setBragOpen] = useState(false);
@@ -188,9 +196,26 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
   }, [diagram]);
 
   const highlightedNodeIds = useMemo(() => {
-    if (activeStepIndex === null) return [];
-    return walkthroughSteps[activeStepIndex]?.nodeIds ?? [];
-  }, [activeStepIndex, walkthroughSteps]);
+    if (leftPanel === 'diff' && contributorHighlightIds.length > 0) {
+      return contributorHighlightIds;
+    }
+    if (leftPanel === 'guide' && activeStepIndex !== null) {
+      return walkthroughSteps[activeStepIndex]?.nodeIds ?? [];
+    }
+    if (leftPanel === 'ask' && askHighlightIds.length > 0) {
+      return askHighlightIds;
+    }
+    return [];
+  }, [leftPanel, activeStepIndex, walkthroughSteps, askHighlightIds, contributorHighlightIds]);
+
+  const toggleLeftPanel = useCallback((panel: 'guide' | 'diff' | 'ask') => {
+    setLeftPanel((current) => (current === panel ? null : panel));
+  }, []);
+
+  const selectNodeById = useCallback((nodeId: string) => {
+    const match = diagram.nodes.find((node) => node.id === nodeId);
+    if (match) selectNode(match);
+  }, [diagram.nodes, selectNode]);
 
   const searchResults = useMemo<SearchResult[]>(() => {
     const needle = searchQuery.trim().toLowerCase();
@@ -319,18 +344,48 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
 
         <button
           type="button"
-          onClick={() => setGuideOpen((open) => !open)}
-          title={guideOpen ? 'Hide plain-language guide' : 'Show plain-language guide'}
-          aria-pressed={guideOpen}
+          onClick={() => toggleLeftPanel('guide')}
+          title={leftPanel === 'guide' ? 'Hide plain-language guide' : 'Show plain-language guide'}
+          aria-pressed={leftPanel === 'guide'}
           aria-label="Toggle plain-language guide"
           className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
-            guideOpen
+            leftPanel === 'guide'
               ? 'border-[#111111] bg-[#111111] text-white'
               : 'border-[#EAEAEA] bg-white text-[#2F3437] hover:bg-[#F7F6F3]'
           }`}
         >
-          <Icon name="panelLeft" className={`h-3.5 w-3.5 ${guideOpen ? 'text-white' : 'text-[#787774]'}`} />
+          <Icon name="panelLeft" className={`h-3.5 w-3.5 ${leftPanel === 'guide' ? 'text-white' : 'text-[#787774]'}`} />
           <span className="hidden md:inline">Guide</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleLeftPanel('diff')}
+          title="Analyze PR or commit blast-radius and contributors"
+          aria-pressed={leftPanel === 'diff'}
+          aria-label="Toggle PR / Commit Diff"
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
+            leftPanel === 'diff'
+              ? 'border-[#111111] bg-[#111111] text-white'
+              : 'border-[#EAEAEA] bg-white text-[#2F3437] hover:bg-[#F7F6F3]'
+          }`}
+        >
+          <Icon name="branch" className={`h-3.5 w-3.5 ${leftPanel === 'diff' ? 'text-white' : 'text-[#787774]'}`} />
+          <span className="hidden md:inline">PR Diff</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleLeftPanel('ask')}
+          title="Ask questions about this codebase"
+          aria-pressed={leftPanel === 'ask'}
+          aria-label="Toggle Ask the Codebase"
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
+            leftPanel === 'ask'
+              ? 'border-[#111111] bg-[#111111] text-white'
+              : 'border-[#EAEAEA] bg-white text-[#2F3437] hover:bg-[#F7F6F3]'
+          }`}
+        >
+          <Icon name="search" className={`h-3.5 w-3.5 ${leftPanel === 'ask' ? 'text-white' : 'text-[#787774]'}`} />
+          <span className="hidden md:inline">Ask</span>
         </button>
         <button
           type="button"
@@ -401,7 +456,7 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
         </div>
       )}
 
-      {projectBrief && !guideOpen && (
+      {projectBrief && !leftPanel && (
         <div className="shrink-0 border-b border-[#EAEAEA] bg-[#FBFBFA] px-4 py-2.5 sm:px-5">
           <div className="flex items-start gap-3">
             <span className="mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-[#787774]">Project brief</span>
@@ -420,18 +475,51 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
       )}
 
       <div className="relative flex min-h-0 flex-1">
-        {guideOpen && (
+        {leftPanel && (
           <div className="absolute inset-0 z-30 flex lg:static lg:inset-auto lg:z-auto">
-            <WalkthroughPanel
-              diagram={diagram}
-              activeStepIndex={activeStepIndex}
-              onSelectStep={(index) => setActiveStepIndex(index)}
-              onInspectNode={(node) => {
-                selectNode(node);
-                if (window.innerWidth < 1024) setGuideOpen(false);
-              }}
-              onClose={() => setGuideOpen(false)}
-            />
+            {leftPanel === 'guide' && (
+              <WalkthroughPanel
+                diagram={diagram}
+                activeStepIndex={activeStepIndex}
+                onSelectStep={(index) => setActiveStepIndex(index)}
+                onInspectNode={(node) => {
+                  selectNode(node);
+                  if (window.innerWidth < 1024) setLeftPanel(null);
+                }}
+                onClose={() => setLeftPanel(null)}
+              />
+            )}
+            {leftPanel === 'diff' && (
+              <DiffBlastPanel
+                analysisId={analysisId}
+                repoUrl={repository.url}
+                isPrivate={repository.isPrivate}
+                diagram={diagram}
+                onHighlightDiff={(modifiedIds, impactedIds) => setDiffHighlight({ modifiedIds, impactedIds })}
+                onClearDiff={() => setDiffHighlight({ modifiedIds: [], impactedIds: [] })}
+                onHighlightContributor={(nodeIds) => setContributorHighlightIds(nodeIds)}
+                onSelectFile={(path) => {
+                  selectFile(path);
+                  if (window.innerWidth < 1024) setLeftPanel(null);
+                }}
+                onSelectNodeId={(nodeId) => {
+                  selectNodeById(nodeId);
+                  if (window.innerWidth < 1024) setLeftPanel(null);
+                }}
+                onClose={() => setLeftPanel(null)}
+              />
+            )}
+            {leftPanel === 'ask' && (
+              <AskCodebasePanel
+                analysisId={analysisId}
+                onHighlightNodes={(nodeIds) => setAskHighlightIds(nodeIds)}
+                onSelectFile={(path) => {
+                  selectFile(path);
+                  if (window.innerWidth < 1024) setLeftPanel(null);
+                }}
+                onClose={() => setLeftPanel(null)}
+              />
+            )}
           </div>
         )}
 
@@ -440,6 +528,8 @@ export function Workspace({ analysis, analysisId, onReset }: WorkspaceProps) {
             diagram={diagram}
             selectedId={selected?.id ?? null}
             highlightedIds={highlightedNodeIds}
+            modifiedIds={diffHighlight.modifiedIds}
+            impactedIds={diffHighlight.impactedIds}
             onSelectNode={selectNode}
           />
         </main>

@@ -25,7 +25,7 @@ const EDGE_RELATIONS = new Set<EdgeType>(['imports', 'uses_model', 'calls', 'def
 
 type DiagramBody = Omit<RepoDiagram, 'mermaid'>;
 
-interface EvidencePack {
+export interface EvidencePack {
   files: Array<{ path: string; role: string }>;
   treePaths: string[];
   folderSummary: string[];
@@ -117,7 +117,7 @@ function summarizeFolders(paths: string[]): string[] {
     .map(([folder, count]) => `${folder} (${count} file${count === 1 ? '' : 's'})`);
 }
 
-function buildEvidence(graph: AnalysisGraph, allTreePaths: string[] = [], readme = ''): EvidencePack {
+export function buildEvidence(graph: AnalysisGraph, allTreePaths: string[] = [], readme = ''): EvidencePack {
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
   const allAnalyzedFiles = graph.nodes
     .filter((node) => node.type === 'file' && node.path)
@@ -309,7 +309,9 @@ function buildStaticWalkthrough(nodes: DiagramNode[], edges: DiagramEdge[]): Dia
       ? edges.find((edge) => edge.source === node.id && edge.target === next.id)
       : undefined;
     const anyOutgoing = edges.find((edge) => edge.source === node.id);
-    const nextLabel = next ? directEdge?.label ?? anyOutgoing?.label ?? 'leads into' : undefined;
+    const nextLabel = next
+      ? directEdge?.label ?? anyOutgoing?.label ?? (next.kind === 'data' ? 'persists in' : next.kind === 'config' ? 'reads config from' : 'hands off to')
+      : undefined;
     const detail = node.description || node.tagline || `Handles the ${node.label.toLowerCase()} part of the codebase.`;
 
     return {
@@ -769,6 +771,9 @@ const PALETTE = [
   'fill:#fef3c7,stroke:#f59e0b,stroke-width:1.5px,color:#78350f',
   'fill:#dbeafe,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a',
   'fill:#ede9fe,stroke:#8b5cf6,stroke-width:1.5px,color:#4c1d95',
+  'fill:#fce7f3,stroke:#ec4899,stroke-width:1.5px,color:#831843',
+  'fill:#ccfbf1,stroke:#14b8a6,stroke-width:1.5px,color:#134e4a',
+  'fill:#fff7ed,stroke:#f97316,stroke-width:1.5px,color:#7c2d12',
 ];
 
 function nodeDefinition(safeId: string, node: DiagramNode): string {
@@ -827,8 +832,19 @@ function compileMermaid(diagram: DiagramBody): string {
   lines.push('  classDef actor fill:#dbeafe,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a');
   lines.push('  classDef external fill:#e0e7ff,stroke:#6366f1,stroke-width:1.5px,color:#312e81');
 
+  const GROUP_ORDER = [
+    'Entry Points', 'Client & Interface', 'API & Routing', 'Plugins & Extensions',
+    'Skills & Workflows', 'Core Services', 'Application Logic', 'Scripts & Tooling',
+    'Build & Config', 'Data & Storage', 'Testing', 'Docs & Examples',
+  ];
+  const sortedGroups = [...groups.entries()].sort(([a], [b]) => {
+    const ai = GROUP_ORDER.indexOf(a);
+    const bi = GROUP_ORDER.indexOf(b);
+    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+  });
+
   let groupIdx = 0;
-  for (const [groupName, items] of groups.entries()) {
+  for (const [groupName, items] of sortedGroups) {
     const sgId = `sg${groupIdx}`;
     const toneClass = `tone${groupIdx % PALETTE.length}`;
     lines.push(`  subgraph ${sgId}["${mermaidText(groupName, 40)}"]`);
@@ -841,6 +857,7 @@ function compileMermaid(diagram: DiagramBody): string {
     groupIdx += 1;
   }
 
+  let ungroupedIdx = 0;
   for (const { node, safeId } of ungrouped) {
     lines.push(`  ${nodeDefinition(safeId, node)}`);
     if (node.shape === 'circle') {
@@ -848,7 +865,8 @@ function compileMermaid(diagram: DiagramBody): string {
     } else if (node.shape === 'hexagon') {
       lines.push(`  class ${safeId} external`);
     } else {
-      lines.push(`  class ${safeId} tone${groupIdx % PALETTE.length}`);
+      lines.push(`  class ${safeId} tone${(groupIdx + ungroupedIdx) % PALETTE.length}`);
+      ungroupedIdx += 1;
     }
   }
 

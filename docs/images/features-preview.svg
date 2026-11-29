@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 340" width="1120" height="340" role="img" aria-label="RepoVision Key Features">
+  <rect width="1120" height="340" rx="14" fill="#FFFFFF" stroke="#EAEAEA" stroke-width="1.5"/>
+  <text x="28" y="34" fill="#787774" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.4">
+    WORKSPACE CAPABILITIES
+  </text>
+
+  <!-- Row 1 -->
+  <g transform="translate(28, 54)">
+    <rect width="340" height="124" rx="10" fill="#FBFBFA" stroke="#EAEAEA"/>
+    <circle cx="24" cy="28" r="6" fill="#3B82F6"/>
+    <text x="38" y="32" fill="#111111" font-family="Inter, sans-serif" font-size="14" font-weight="700">Interactive Flowchart &amp; Flow Focus</text>
+    <text x="18" y="58" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">Top-down Mermaid subgraphs with [filename]</text>
+    <text x="18" y="76" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">tags, hover explainers, Monaco source drawer,</text>
+    <text x="18" y="94" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">and upstream/downstream Focus Flow HUD.</text>
+  </g>
+
+  <g transform="translate(390, 54)">
+    <rect width="340" height="124" rx="10" fill="#FBFBFA" stroke="#EAEAEA"/>
+    <circle cx="24" cy="28" r="6" fill="#F59E0B"/>
+    <text x="38" y="32" fill="#111111" font-family="Inter, sans-serif" font-size="14" font-weight="700">PR Diff Blast-Radius &amp; Pie Chart</text>
+    <text x="18" y="58" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">Paste any PR or commit SHA to highlight</text>
+    <text x="18" y="76" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">modified (amber) &amp; impacted (red) blocks, plus</text>
+    <text x="18" y="94" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">a clickable contributor breakdown pie chart.</text>
+  </g>
+
+  <g transform="translate(752, 54)">
+    <rect width="340" height="124" rx="10" fill="#FBFBFA" stroke="#EAEAEA"/>
+    <circle cx="24" cy="28" r="6" fill="#10B981"/>
+    <text x="38" y="32" fill="#111111" font-family="Inter, sans-serif" font-size="14" font-weight="700">Ask the Codebase (Grounded Q&amp;A)</text>
+    <text x="18" y="58" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">Ask questions like "Where is auth handled?"</text>
+    <text x="18" y="76" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">and get plain-English answers with clickable</text>
+    <text x="18" y="94" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">file/node pills verified against analyzed paths.</text>
+  </g>
+
+  <!-- Row 2 -->
+  <g transform="translate(28, 194)">
+    <rect width="340" height="124" rx="10" fill="#FBFBFA" stroke="#EAEAEA"/>
+    <circle cx="24" cy="28" r="6" fill="#8B5CF6"/>
+    <text x="38" y="32" fill="#111111" font-family="Inter, sans-serif" font-size="14" font-weight="700">Architecture X-Ray</text>
+    <text x="18" y="58" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">Instant codebase health: language mix,</text>
+    <text x="18" y="76" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">circular dependency cycles, code hotspots,</text>
+    <text x="18" y="94" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">and clickable API routes &amp; database models.</text>
+  </g>
+
+  <g transform="translate(390, 194)">
+    <rect width="340" height="124" rx="10" fill="#FBFBFA" stroke="#EAEAEA"/>
+    <circle cx="24" cy="28" r="6" fill="#EF4444"/>
+    <text x="38" y="32" fill="#111111" font-family="Inter, sans-serif" font-size="14" font-weight="700">4-Level Impact &amp; 1-Click Export</text>
+    <text x="18" y="58" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">Reverse BFS traversal reveals direct and</text>
+    <text x="18" y="76" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">indirect dependents. Export diagrams as SVG,</text>
+    <text x="18" y="94" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">PNG, Mermaid source, or ARCHITECTURE.md.</text>
+  </g>
+
+  <g transform="translate(752, 194)">
+    <rect width="340" height="124" rx="10" fill="#FBFBFA" stroke="#EAEAEA"/>
+    <circle cx="24" cy="28" r="6" fill="#EC4899"/>
+    <text x="38" y="32" fill="#111111" font-family="Inter, sans-serif" font-size="14" font-weight="700">15s In-Browser Brag Commercial</text>
+    <text x="18" y="58" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">Canvas + MediaRecorder + Web Audio synth</text>
+    <text x="18" y="76" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">soundtrack + SpeechSynthesis voiceover</text>
+    <text x="18" y="94" fill="#5E6570" font-family="Inter, sans-serif" font-size="12">rendered 100% locally in your browser.</text>
+  </g>
+</svg>

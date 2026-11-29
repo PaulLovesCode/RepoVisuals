@@ -22,8 +22,8 @@ function ensureMermaidInit() {
     flowchart: {
       curve: 'basis',
       padding: 24,
-      nodeSpacing: 60,
-      rankSpacing: 80,
+      nodeSpacing: 70,
+      rankSpacing: 100,
       htmlLabels: true,
       useMaxWidth: false,
     },
@@ -35,6 +35,8 @@ interface DiagramCanvasProps {
   diagram: RepoDiagram;
   selectedId?: string | null;
   highlightedIds?: string[];
+  modifiedIds?: string[];
+  impactedIds?: string[];
   onSelectNode: (node: DiagramNode) => void;
 }
 
@@ -136,7 +138,14 @@ function matchEdgeEndpoints(
   return null;
 }
 
-export function DiagramCanvas({ diagram, selectedId, highlightedIds = [], onSelectNode }: DiagramCanvasProps) {
+export function DiagramCanvas({
+  diagram,
+  selectedId,
+  highlightedIds = [],
+  modifiedIds = [],
+  impactedIds = [],
+  onSelectNode,
+}: DiagramCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const svgHostRef = useRef<HTMLDivElement>(null);
   const dragState = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number; moved: boolean }>({
@@ -221,8 +230,11 @@ export function DiagramCanvas({ diagram, selectedId, highlightedIds = [], onSele
 
     const selectedIndex = selectedId ? diagram.nodes.findIndex((node) => node.id === selectedId) : -1;
     const highlightedSet = new Set(highlightedIds);
+    const modifiedSet = new Set(modifiedIds);
+    const impactedSet = new Set(impactedIds);
     const hasHighlight = highlightedSet.size > 0;
-    const isFlowFocused = focusFlow && Boolean(selectedId) && !hasHighlight;
+    const hasDiffHighlight = !hasHighlight && (modifiedSet.size > 0 || impactedSet.size > 0);
+    const isFlowFocused = focusFlow && Boolean(selectedId) && !hasHighlight && !hasDiffHighlight;
     const nodeElements = host.querySelectorAll<SVGGElement>('.node');
     const cleanups: Array<() => void> = [];
 
@@ -236,6 +248,8 @@ export function DiagramCanvas({ diagram, selectedId, highlightedIds = [], onSele
       el.style.cursor = 'pointer';
       const isSelected = index === selectedIndex;
       const isHighlighted = highlightedSet.has(targetNode.id);
+      const isModified = modifiedSet.has(targetNode.id);
+      const isImpacted = impactedSet.has(targetNode.id);
       const isUpstream = neighborhood.upstreamIds.has(targetNode.id);
       const isDownstream = neighborhood.downstreamIds.has(targetNode.id);
 
@@ -246,6 +260,19 @@ export function DiagramCanvas({ diagram, selectedId, highlightedIds = [], onSele
           isSelected || isHighlighted
             ? 'drop-shadow(0 0 0.5rem rgba(59, 130, 246, 0.58))'
             : '';
+      } else if (hasDiffHighlight) {
+        if (isModified) {
+          el.style.opacity = '1';
+          el.style.filter = 'drop-shadow(0 0 0.55rem rgba(245, 158, 11, 0.85))';
+        } else if (isImpacted) {
+          el.style.opacity = '1';
+          el.style.filter = 'drop-shadow(0 0 0.55rem rgba(239, 68, 68, 0.85))';
+        } else {
+          el.style.opacity = '0.32';
+          el.style.filter = isSelected
+            ? 'drop-shadow(0 0 0.5rem rgba(59, 130, 246, 0.58))'
+            : '';
+        }
       } else if (isFlowFocused) {
         const inNeighborhood = isSelected || isUpstream || isDownstream;
         el.style.opacity = inNeighborhood ? '1' : '0.22';
@@ -323,6 +350,8 @@ export function DiagramCanvas({ diagram, selectedId, highlightedIds = [], onSele
     diagram.nodes,
     selectedId,
     highlightedIds,
+    modifiedIds,
+    impactedIds,
     focusFlow,
     neighborhood.upstreamIds,
     neighborhood.downstreamIds,

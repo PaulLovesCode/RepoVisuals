@@ -306,6 +306,52 @@ export interface AnalyzeResponse {
   diagram: RepoDiagram;
 }
 
+/* ---------- PR / Commit Diff Blast-Radius ---------- */
+export interface DiffChangedFile {
+  path: string;
+  status: 'added' | 'modified' | 'removed' | 'renamed';
+  additions: number;
+  deletions: number;
+  author?: string;
+}
+
+export interface ContributorSummary {
+  login: string;
+  avatarUrl?: string;
+  commits: number;
+  additions: number;
+  deletions: number;
+  files: string[];
+  role?: string;
+}
+
+export interface DiffBlastRadiusResult {
+  refType: 'pr' | 'commit';
+  refLabel: string;
+  title: string;
+  url: string;
+  changedFiles: DiffChangedFile[];
+  modifiedNodeIds: string[];
+  impactedNodeIds: string[];
+  impactedPaths: string[];
+  contributors: ContributorSummary[];
+}
+
+/* ---------- Evidence-Grounded Ask the Codebase ---------- */
+export interface AskCodebaseCitation {
+  path: string;
+  nodeId?: string;
+  reason?: string;
+}
+
+export interface AskCodebaseResponse {
+  question: string;
+  answer: string;
+  source: 'gemini' | 'static';
+  citations: AskCodebaseCitation[];
+  highlightedNodeIds: string[];
+}
+
 /* ---------- API error envelope ---------- */
 export interface ApiError {
   error: string;

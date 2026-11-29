@@ -35,7 +35,7 @@ function splitSentences(raw: string): string[] {
     .filter(
       (s) =>
         s.length > 15 &&
-        !/derived from static|does not claim runtime|the codebase is organized around|it builds on libraries/i.test(s),
+        !/derived from static|does not claim runtime|the codebase is organized around|it builds on libraries|this explanation combines|this explanation is derived|source repository with \d+|organized around .* file|organizes \d+ (?:source )?file/i.test(s),
     );
 }
 
@@ -72,7 +72,7 @@ function inferProblem(sentences: string[], repoName: string, corpus: string): { 
   }
 
   return {
-    headline: problemSentence ?? `Modern teams waste hours wiring ${repoName}-style workflows from scratch.`,
+    headline: problemSentence ?? `Without ${repoName}, teams spend hours stitching together what should work out of the box.`,
     points,
   };
 }
@@ -94,7 +94,7 @@ export function buildBragAdStory(analysis: AnalyzeResponse): BragAdStory {
   const sentences = splitSentences(overview?.trim() || summary || '');
   const pitch =
     sentences[0] ||
-    `${repository.name} organizes ${stats.files} source files across ${stats.architectureModules} modular layers.`;
+    `${repository.name} brings ${stats.architectureModules} clean modules into one cohesive developer experience.`;
 
   const audience = inferAudience(corpus);
   const { headline: problemHeadline, points: problemPoints } = inferProblem(sentences, repository.name, corpus);
@@ -123,7 +123,7 @@ export function buildBragAdStory(analysis: AnalyzeResponse): BragAdStory {
     .slice(0, 3)
     .map((n) => ({
       title: n.label,
-      summary: n.tagline || n.description || `Handles ${n.label.toLowerCase()} cleanly.`,
+      summary: n.tagline || n.description || `Clean, modular ${n.label.toLowerCase()} layer with clear boundaries.`,
       tag: n.group || n.kind.toUpperCase(),
     }));
 
@@ -143,7 +143,7 @@ export function buildBragAdStory(analysis: AnalyzeResponse): BragAdStory {
     pitch,
     problemHeadline,
     problemPoints,
-    solutionTagline: sentences[1] || `One cohesive architecture built for ${audience.toLowerCase()}.`,
+    solutionTagline: sentences[1] || `From input to output in ${stats.architectureModules} steps, fully integrated.`,
     flowSteps,
     valueCards,
     statsLine: `${stats.files} files · ${stats.symbols} symbols · ${stats.architectureModules} modules`,

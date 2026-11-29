@@ -1,13 +1,13 @@
-# RepoVision — Hackathon Presentation Speech
+# RepoVision — Hackathon Presentation Deck & Pitch Script
 
-**Runtime:** ~4 minutes of speaking + a 90-second live demo.
-**Room setup:** App running at `http://localhost:5173`, and one example repo ready (`expressjs/body-parser`). Have the **Brag** button ready for the finale.
+**Runtime:** ~3.5 to 4 minutes of speaking + live demo.
+**Room setup:** App running at `http://localhost:5173`, one example repo ready (`obra/superpowers` or `expressjs/body-parser`), plus a PR or commit SHA from that repo ready for **PR Diff**, and sound enabled for the **Brag** finale.
 
 > Stage directions are in *[brackets]*. Everything else is meant to be said aloud.
 
 ---
 
-## 1. The hook (0:00 – 0:30)
+## Slide 1 — The Hook (0:00 – 0:30)
 
 *[Stand up. Don't touch the screen yet. Ask the room.]*
 
@@ -17,141 +17,120 @@
 
 "Right. The code was all there. The *understanding* wasn't.
 
-That's the problem we built RepoVision for. Our tagline is: **Don't just read code. Understand how it works.**
+That's why we built **RepoVision**. **Don't just read code. Understand how it works.**
 
-Paste a GitHub URL, and in a few seconds you get one interactive architecture flowchart of the whole repository. Click any block and you're looking at the real source code, with a link to the exact line on GitHub. And when you're wondering *'if I change this, what else breaks?'* — you press one button and see every file that depends on it."
+Paste a GitHub URL, and in seconds you get an interactive, plain-English architecture map of the entire repository — built for developers onboarding onto a codebase, reviewing pull requests, or auditing how a system works."
 
 *[Turn to the screen.]*
 
-"Let me show you. Actually — let me show you first, and then I'll tell you why it's trustworthy."
+"Let me show you first, and then I'll show you why you can actually trust it."
 
 ---
 
-## 2. Live demo — the core loop (0:30 – 2:00)
+## Slide 2 — Live Demo: Understanding & Navigation (0:30 – 1:30)
 
-*[Paste `https://github.com/expressjs/body-parser` and hit Analyze. Talk while it runs.]*
+*[Paste `https://github.com/obra/superpowers` (or `expressjs/body-parser`) and hit **Analyze**. Talk while it runs.]*
 
-"Notice the button doesn't show you a fake percentage bar. It tells you exactly what phase it's in: fetching source files, parsing the AST, drawing the flowchart. Those aren't decorative — they're the three real stages of the pipeline."
+"Notice the button doesn't show a fake percentage bar. It shows the three real pipeline stages: fetching source files, parsing the AST, and drawing the flowchart.
 
-*[Overview and diagram appear.]*
+*[Plain-Language Guide and Flowchart appear.]*
 
-"There it is. One diagram, grouped into modules, with an overview written in plain English. Every one of these boxes maps to real files in the repo. Every arrow is backed by a real import or call edge that our analyzer found.
+On the left is the **Plain-Language Guide** — a step-by-step developer walkthrough. As I click through each step, the flowchart highlights the exact blocks involved in that stage.
 
-*[Click a block. The source viewer opens.]*
+Look at the diagram: a clean top-down hierarchy from the **Developer** actor down into domain subgraphs, with the real `[filename]` under every block and action-verb arrows showing how data moves.
 
-Now watch the click-through. I click a block — I get a plain-language description, the real source with the symbol highlighted, a list of every file in that block, and a chip for every function or class in the file. Click a symbol and it jumps straight to that line.
+*[Click a block. The Flow Neighborhood HUD and Monaco Source Drawer open.]*
 
-*[Click 'Open in GitHub'.] *
+Clicking any block opens its real source code in **Monaco**, lists every extracted symbol, and pops up our **Flow Neighborhood HUD** right on the canvas.
 
-One click and I'm on GitHub at the exact line — not the file, the *line*.
+*[Toggle **Focus flow**.]*
 
-*[Click 'Impact'.]*
-
-And this is my favourite part. I press **Impact**, and we run a reverse graph traversal: who imports this, who imports *them*, out to four levels. It tells me direct vs indirect dependents, which parts of the architecture are affected, and the exact dependency paths. We label it explicitly as *potential* impact — we show you what could be affected, never claim what definitely will break."
+Turn on **Focus flow**, and unrelated noise fades away so you can trace upstream callers and downstream dependencies step by step — or press **Impact** to run a 4-level reverse graph traversal showing what a change could potentially affect."
 
 ---
 
-## 3. Under the hood (2:00 – 2:45)
+## Slide 3 — Live Demo: PR Diff Blast-Radius, Contributor Pie Chart & Ask AI (1:30 – 2:30)
+
+*[Click **PR Diff** in the header, paste a PR URL or commit SHA, and run it.]*
+
+"Now suppose you're reviewing a pull request. Paste any GitHub PR URL or commit SHA into **PR Diff**: RepoVision fetches the changed files, runs impact analysis on every modified file, and highlights **modified** blocks in amber and **impacted downstream** blocks in red directly on the architecture diagram.
+
+*[Point to the **Contribution Breakdown** pie chart.]*
+
+Right below that, you get a **Contributor Breakdown** pie chart. Click any contributor's slice, and the flowchart immediately highlights the exact architecture blocks that person worked on — so you know *who owns what* at a glance.
+
+*[Click **Ask** in the header and click a starter chip like *"Where is auth handled?"* or type a question.]*
+
+Have a specific question? Open **Ask**, type *"How does a request reach the database?"*, and RepoVision answers in plain English using only verified file paths and symbols — every citation pill is clickable straight to the diagram and Monaco.
+
+*[Click **X-Ray** and **Export** briefly.]*
+
+And for architecture audits and docs: **X-Ray** surfaces language mix, circular dependencies, hotspots, and API/database surfaces; **Export** gives you SVG, PNG, Mermaid source, or a full `ARCHITECTURE.md` in one click."
+
+---
+
+## Slide 4 — Under the Hood & The Trust Story (2:30 – 3:05)
 
 *[Break eye contact from screen, face judges.]*
 
-"So how does it actually work? Three layers.
+"So why should you trust it? Our core engineering rule is: **Static analysis gives you the truth; AI gives you the words — and we never let the words overwrite the truth.**
 
-**First, we ingest.** We ask GitHub for the file tree and fetch the supported source files — TypeScript, JavaScript, TSX, JSX, and Python. Public files come from the raw host so we barely touch the 60-per-hour API limit. We cap file size, total bytes, and concurrency, and retry throttled requests with backoff. No crashes — just honest warnings in the UI.
-
-**Second, we analyze — locally, with the TypeScript Compiler API.** We parse real ASTs to extract functions, classes, methods, imports, exports, call sites, even route declarations like `router.get('/users', …)` and ORM model classes. We resolve relative imports, and we build a typed graph of nodes and edges with confidence levels — *detected* versus *inferred* — plus evidence snippets pointing at the exact source location. Python gets a line-based parser for imports, classes, and functions.
-
-**Third, we explain.** Gemini takes a tight, evidence-only pack — real paths, real relationships, real routes, real models — and writes a short overview and names the flowchart boxes. That's it. It names and groups; it does not get to invent structure."
+1. **Ingest:** We fetch the repo tree and supported source files (`.ts`, `.tsx`, `.js`, `.jsx`, `.py`) from GitHub's raw host with concurrency caps, byte budgets, and retry backoff.
+2. **Parse:** We run the **TypeScript Compiler API** locally to parse real ASTs — extracting functions, classes, imports, routes, and database models into a typed graph with *detected* vs *inferred* confidence.
+3. **Validate:** Gemini receives only a grounded `EvidencePack` of real paths and relationships. Every file path and arrow Gemini returns is validated against our parsed graph — anything hallucinated is discarded. And if AI is offline, our deterministic fallback still builds the full flowchart and Q&A."
 
 ---
 
-## 4. The trust story — our key differentiator (2:45 – 3:30)
+## Slide 5 — Finale: 15-Second Brag Commercial & Close (3:05 – 3:45)
 
-*[Lean in. This is the part to emphasize.]*
+*[Click **Brag** in the header.]*
 
-"This is the thing I want you to remember. **AI output is validated before it reaches you.**
+"And finally — when you ship a project, you shouldn't just understand it, you should be able to **pitch it**.
 
-Every path in the diagram is checked against the parsed graph. Every arrow is checked against a real edge. Anything unsupported is thrown away. If Gemini is unavailable, times out, or returns nonsense, we fall back to a deterministic diagram built straight from categories and import edges — so the tool still works with **no API key at all**. Two retries on transient 503s, a 45-second timeout, and a structured schema mean the demo doesn't die on stage.
+Every analysis can generate a **15-second product commercial** — rendered **100% locally in your browser** using HTML5 Canvas, `MediaRecorder`, a synthesized **Web Audio** ambient soundtrack, and optional **SpeechSynthesis** voiceover. Zero server rendering, zero uploads.
 
-We are also honest about what we don't know. Confidence badges distinguish detected from inferred. Route-to-model flows say their order is inferred from static imports, never observed at runtime. Impact results carry `potentialOnly: true`. The progress copy never claims a percentage we can't measure. In a world of confident AI hallucinations, we designed for *earned* trust."
+It extracts **who the product is built for**, **what problem it solves**, **how it works**, and **real codebase proof** — ready to download and share.
 
----
+*[Let the video play briefly.]*
 
-## 5. The finale — Brag video (3:30 – 3:55)
+RepoVision works on private repos too using in-memory **MYK** tokens that are never stored or logged.
 
-*[Move to the Brag button. Build anticipation.]*
-
-"And one last thing — because a hackathon demo should end with a little theatre.
-
-*[Click **Brag**. The modal shows a live progress bar while it renders.]*
-
-Every analysis can generate a **14-second architecture reel** — intro card, animated diagram with flowing edges, animated stat counters, and a closing card with the repo name.
-
-Here's the kicker: **the video is rendered entirely in your browser.** Canvas plus MediaRecorder. No server-side rendering, no upload, no external video service. The diagram you explored is the diagram in the video. Wait about fourteen seconds — and you can play it, download it, and share it.
-
-*[Let the video autoplay. Pause for the reaction.]*
-
-That's a shareable architecture explainer, generated from a GitHub URL, in under a minute."
+Don't just read code. Understand how it works. We're **RepoVision**, thank you!"
 
 ---
 
-## 6. Close (3:55 – 4:10)
-
-*[Face judges. Confident, not shouting.]*
-
-"RepoVision is deployed — React and Vite on Vercel, the API on Render — with a shared type schema between client and server, typechecking across both workspaces, an offline analyzer self-check, and a live smoke script.
-
-It supports private repos too: a fine-grained token sent only in an Authorization header, held in memory, never stored, never logged. Public analyses get shareable links and Mermaid export with clickable GitHub links; private IDs never appear in a URL.
-
-We built this in [TEAM NAME / TIMEBOX]. The core insight is simple: **static analysis gives you the truth, AI gives you the words — and you should never let the words overwrite the truth.**
-
-Don't just read code. Understand how it works. We're RepoVision, and we'd love to take your questions."
-
----
-
-# Live Demo Talk Track (beat-by-beat)
-
-Use this as a lookup card while driving the UI. Keep talking during every wait.
+# Live Demo Talk Track (Beat-by-Beat)
 
 | Beat | Action | What to say |
 |---|---|---|
-| 1 | Paste `expressjs/body-parser`, press Analyze | "Watch the phases: fetching, parsing, drawing — real stages, no fake progress." |
-| 2 | Overview + diagram load | "One flowchart, grouped by module, plain-English overview, every box backed by real files." |
-| 3 | Click a block | "Description, real source, file list, symbol chips — all from one click." |
-| 4 | Click a symbol chip | "Straight to the exact line." |
-| 5 | Click "Open in GitHub" | "Same line, on GitHub. Zero hunting." |
-| 6 | Click "Impact" | "Reverse BFS to depth four: direct and indirect dependents, affected categories, dependency paths — explicitly potential, not guaranteed." |
-| 7 | Click "Mermaid" | "Copy the whole diagram as portable Mermaid source, with clickable links to GitHub." |
-| 8 | Click "Share" | "Public analysis, one shareable `?analysis=` link." |
-| 9 | Click "Brag" | "Now a 14-second reel, rendered right here in the browser. No server, no upload." |
-| 10 | Video finishes, autoplays | "That's the diagram you just explored — now it's a video you can download." |
+| 1 | Paste repo URL, press **Analyze** | "Real pipeline stages: fetching, parsing the AST, drawing the flowchart." |
+| 2 | Step through **Guide** | "Plain-language walkthrough synchronized with the top-down Mermaid diagram." |
+| 3 | Click a block + **Focus flow** + **Impact** | "Real source in Monaco, Flow Neighborhood HUD, and 4-level reverse BFS potential impact." |
+| 4 | Open **PR Diff** + click **Pie Chart** slice | "Modified blocks in amber, impacted downstream in red, and click any contributor slice to highlight what they built." |
+| 5 | Open **Ask** | "Evidence-grounded Q&A — every cited file pill is verified against the parsed graph." |
+| 6 | Open **X-Ray** & **Export** | "Cycle detection, hotspots, routes/models, plus SVG, PNG, Mermaid, and `ARCHITECTURE.md`." |
+| 7 | Click **Brag** (+ **Speak ad**) | "A 15-second product commercial with Web Audio music and voiceover, rendered 100% in the browser." |
 
-**Fallback if the network is flaky:** use the offline analyzer check (`npm test`) and a preloaded analysis ID from recents to keep the demo moving.
+**Network fallback:** If Wi-Fi is flaky, run `npm test` offline or open a preloaded analysis from Recent Repositories.
 
 ---
 
 # Anticipated Judge Questions
 
 **Q: Isn't this just GitDiagram?**
-A: GitDiagram shows you an AI-generated diagram. We add a real AST analysis engine underneath it, validate every path and arrow against that engine, let you navigate into the actual source and symbols, run reverse-dependency impact analysis, export Mermaid, support private repos without retaining tokens, and generate a shareable video — all with a deterministic fallback that works with no API key.
+A: GitDiagram gives you a static Mermaid image. RepoVision adds a real AST analysis engine underneath, validates every path and arrow against that engine, adds a plain-language Guide, Flow Focus HUD, PR/Commit Blast-Radius + Contributor Pie Chart, grounded Ask the Codebase Q&A, 4-level Impact analysis, Architecture X-Ray, `ARCHITECTURE.md`/SVG/PNG exports, private MYK repo support, and an in-browser Brag commercial with audio — plus an offline deterministic fallback.
 
 **Q: What happens when the AI is wrong or unavailable?**
-A: Validation discards any node path or edge not backed by parsed evidence; if nothing survives, or Gemini fails, we build the diagram deterministically from categories and import edges and surface a warning. The tool degrades, it doesn't break.
+A: Validation discards any node path or edge not backed by parsed evidence; if Gemini fails or no key is set, both the diagram builder and Ask Q&A fall back deterministically to AST/keyword evidence and surface a clear status badge.
 
-**Q: Why an in-memory store?**
-A: It was the right call for an MVP — analysis IDs act as bearer capabilities, and it keeps the demo simple and fast. Share links and recents last until restart. Production would swap in Redis or Postgres behind the same store interface.
-
-**Q: How do you handle huge repos and rate limits?**
-A: GitHub truncates big trees alphabetically, so we detect the boundary and re-enumerate only the uncovered directories with a bounded request budget — tens of calls, not thousands. Public files use the raw host; fetches are batched, concurrent, retried with backoff, and capped by size and byte budgets. Non-fatal issues become visible warnings.
+**Q: How do you handle private repositories safely?**
+A: In MYK mode, the fine-grained GitHub PAT is sent in an `Authorization` header, held strictly in memory for the request, never written to disk or logs, and private analysis IDs are never placed in URLs or `localStorage`.
 
 **Q: Is the impact analysis guaranteed?**
-A: No — and we say so. It's static reverse-dependency traversal, so results are *potential* impact. We never claim runtime behavior. That honesty is a feature.
-
-**Q: Which languages are supported?**
-A: Full AST analysis for JS/TS/TSX/JSX via the TypeScript Compiler API, plus line-based extraction for Python imports, classes, and functions. The graph schema itself is language-agnostic.
+A: No — and we explicitly mark it `potentialOnly: true` in the schema and UI. It traces static reverse dependencies up to depth 4 and never claims runtime behavior.
 
 ---
 
-# One-liner for the Q&A or a slide
+# One-Liner for Slides
 
-> **RepoVision turns a GitHub URL into an evidence-grounded architecture flowchart, source-level navigation, change-impact analysis, and a shareable video — with AI that can't hallucinate your codebase.**
+> **RepoVision turns any GitHub URL into an evidence-grounded architecture map, PR blast-radius & contributor visualizer, codebase Q&A, X-Ray, and 15s product video — with AI that can't hallucinate your codebase.**

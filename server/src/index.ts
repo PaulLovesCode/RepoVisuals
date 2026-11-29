@@ -11,6 +11,8 @@ for (const envPath of [resolve(process.cwd(), '../.env'), resolve(process.cwd(),
 }
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { analysisRateLimit } from './middleware/rateLimit';
+import { askRouter } from './routes/ask.routes';
+import { diffRouter } from './routes/diff.routes';
 import { graphRouter } from './routes/graph.routes';
 import { impactRouter } from './routes/impact.routes';
 import { repositoryRouter } from './routes/repository.routes';
@@ -41,6 +43,8 @@ app.get('/api/health', (_req, res) => {
 
 app.use('/api/repositories', analysisRateLimit, repositoryRouter);
 app.use('/api/analysis', graphRouter);
+app.use('/api/analysis', askRouter);
+app.use('/api/analysis', diffRouter);
 app.use('/api/analysis/:id/impact', impactRouter);
 
 app.use(notFoundHandler);

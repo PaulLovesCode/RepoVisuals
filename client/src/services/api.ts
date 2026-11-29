@@ -3,6 +3,8 @@ import type {
   AnalyzeResponse,
   ApiFlow,
   ArchitectureOverview,
+  AskCodebaseResponse,
+  DiffBlastRadiusResult,
   FileRecord,
   ImpactResult,
   SourceFile,
@@ -124,6 +126,26 @@ export function getOverview(id: string): Promise<ArchitectureOverview> {
 
 export function getFlows(id: string): Promise<ApiFlow[]> {
   return apiFetch<ApiFlow[]>(`/api/analysis/${encodeURIComponent(id)}/flows`);
+}
+
+export function postDiffImpact(
+  id: string,
+  target: string,
+  token?: string,
+): Promise<DiffBlastRadiusResult> {
+  const trimmedToken = token?.trim();
+  const headers = trimmedToken ? { Authorization: `Bearer ${trimmedToken}` } : undefined;
+  return apiFetch<DiffBlastRadiusResult>(
+    `/api/analysis/${encodeURIComponent(id)}/diff-impact`,
+    jsonInit('POST', { target }, headers),
+  );
+}
+
+export function askCodebase(id: string, question: string): Promise<AskCodebaseResponse> {
+  return apiFetch<AskCodebaseResponse>(
+    `/api/analysis/${encodeURIComponent(id)}/ask`,
+    jsonInit('POST', { question }),
+  );
 }
 
 export function deleteAnalysis(id: string): Promise<void> {

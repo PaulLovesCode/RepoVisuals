@@ -6,6 +6,7 @@ export interface BragVideo {
   url: string;
   extension: 'webm' | 'mp4';
   durationSeconds: number;
+  hasAudio: boolean;
 }
 
 const WIDTH = 1280;
@@ -299,7 +300,7 @@ function sceneHowItWorks(ctx: CanvasRenderingContext2D, story: BragAdStory, time
 
   ctx.font = `600 28px ${FONT}`;
   ctx.fillStyle = INK;
-  const sub = wrap(ctx, story.solutionTagline, WIDTH - 220, 2);
+  const sub = wrap(ctx, story.solutionTagline, WIDTH - 280, 2);
   sub.forEach((line, idx) => ctx.fillText(line, WIDTH / 2, 154 + idx * 36));
 
   const count = story.flowSteps.length;
@@ -481,6 +482,138 @@ function drawFrame(ctx: CanvasRenderingContext2D, story: BragAdStory, time: numb
   sceneOutro(ctx, story, time);
 }
 
+const SCENE_CHIME_TIMES = [0.05, 3.15, 6.15, 10.45, 13.25] as const;
+const SCENE_CHIME_FREQS = [523.25, 659.25, 783.99, 880.0, 1046.5] as const;
+
+const CHORD_PROGRESSION: ReadonlyArray<readonly number[]> = [
+  [174.61, 261.63, 329.63, 392.0], // Fmaj9
+  [196.0, 293.66, 329.63, 440.0],  // G6
+  [164.81, 246.94, 293.66, 392.0], // Em7
+  [220.0, 261.63, 329.63, 493.88], // Am9
+];
+
+/**
+ * Builds a 15-second ambient Web Audio soundtrack (warm lowpass pad + scene transition chimes)
+ * routed to a MediaStreamDestination. Returns null if Web Audio is unavailable or blocked.
+ */
+export function createBragSoundtrack(
+  durationSeconds: number,
+): { stream: MediaStream; cleanup: () => void } | null {
+  if (typeof window === 'undefined' || typeof window.AudioContext !== 'function') {
+    return null;
+  }
+
+  let audioCtx: AudioContext | null = null;
+  try {
+    audioCtx = new window.AudioContext();
+    if (audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
+
+    const dest = audioCtx.createMediaStreamDestination();
+    const masterGain = audioCtx.createGain();
+    const padFilter = audioCtx.createBiquadFilter();
+    padFilter.type = 'lowpass';
+    padFilter.frequency.value = 900;
+    padFilter.Q.value = 0.7;
+
+    padFilter.connect(masterGain);
+    masterGain.connect(dest);
+
+    const now = audioCtx.currentTime;
+    const fadeOutStart = Math.max(now, now + durationSeconds - 0.6);
+    const endTime = now + durationSeconds;
+
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(0.9, now + 0.35);
+    masterGain.gain.setValueAtTime(0.9, fadeOutStart);
+    masterGain.gain.linearRampToValueAtTime(0.0001, endTime);
+
+    const chordDuration = durationSeconds / CHORD_PROGRESSION.length;
+    CHORD_PROGRESSION.forEach((freqs, chordIdx) => {
+      if (!audioCtx) return;
+      const chordStart = now + chordIdx * chordDuration;
+      const chordEnd = Math.min(endTime, chordStart + chordDuration + 0.2);
+
+      freqs.forEach((freq, voiceIdx) => {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const voiceGain = audioCtx.createGain();
+        osc.type = voiceIdx % 2 === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freq, chordStart);
+
+        voiceGain.gain.setValueAtTime(0.0001, chordStart);
+        voiceGain.gain.linearRampToValueAtTime(0.055, chordStart + 0.6);
+        voiceGain.gain.setValueAtTime(0.055, Math.max(chordStart + 0.6, chordEnd - 0.45));
+        voiceGain.gain.linearRampToValueAtTime(0.0001, chordEnd);
+
+        osc.connect(voiceGain);
+        voiceGain.connect(padFilter);
+        osc.start(chordStart);
+        osc.stop(chordEnd + 0.05);
+      });
+    });
+
+    SCENE_CHIME_TIMES.forEach((offset, idx) => {
+      if (!audioCtx || offset >= durationSeconds) return;
+      const chimeStart = now + offset;
+      const chimeEnd = Math.min(endTime, chimeStart + 0.7);
+      const osc = audioCtx.createOscillator();
+      const chimeGain = audioCtx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(SCENE_CHIME_FREQS[idx] ?? 659.25, chimeStart);
+
+      chimeGain.gain.setValueAtTime(0.0001, chimeStart);
+      chimeGain.gain.linearRampToValueAtTime(0.11, chimeStart + 0.015);
+      chimeGain.gain.exponentialRampToValueAtTime(0.0001, chimeEnd);
+
+      osc.connect(chimeGain);
+      chimeGain.connect(masterGain);
+      osc.start(chimeStart);
+      osc.stop(chimeEnd + 0.05);
+    });
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      dest.stream.getTracks().forEach((track) => track.stop());
+      if (audioCtx && audioCtx.state !== 'closed') {
+        void audioCtx.close().catch(() => {});
+      }
+    };
+
+    return { stream: dest.stream, cleanup };
+  } catch {
+    if (audioCtx && audioCtx.state !== 'closed') {
+      void audioCtx.close().catch(() => {});
+    }
+    return null;
+  }
+}
+
+/**
+ * Generates a crisp ~15-second spoken commercial script covering Audience, Problem,
+ * How It Works, and CTA for live SpeechSynthesis voiceover.
+ */
+export function buildVoiceoverScript(analysis: AnalyzeResponse): string {
+  const story = buildBragAdStory(analysis);
+  const cleanPitch = story.pitch.replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
+  const problemSummary = story.problemPoints.slice(0, 2).join(' and ').toLowerCase();
+  const stepsSummary = story.flowSteps
+    .slice(0, 3)
+    .map((step) => step.title.replace(/[.!?]+$/, ''))
+    .join(', then ');
+
+  return [
+    `Built for ${story.audience}, ${story.repoName}. ${cleanPitch}.`,
+    `Stop struggling with ${problemSummary}.`,
+    stepsSummary ? `How it works: ${stepsSummary}.` : story.solutionTagline,
+    `Ship faster with ${story.repoName}.`,
+  ].join(' ');
+}
+
 /**
  * Records a short architecture reel from the current analysis. Runs in real time
  * (the browser can only capture frames as they are drawn), so callers should show
@@ -502,11 +635,43 @@ export function generateBragVideo(
   const ctx = canvas.getContext('2d');
   if (!ctx) return Promise.reject(new Error('Could not create a video canvas.'));
 
-  const stream = canvas.captureStream(FPS);
-  const recorder = new MediaRecorder(stream, {
-    mimeType: format.mimeType,
-    videoBitsPerSecond: 4_000_000,
-  });
+  const canvasStream = canvas.captureStream(FPS);
+  let soundtrack = createBragSoundtrack(DURATION);
+  let stream: MediaStream = canvasStream;
+  let hasAudio = false;
+  let recorder: MediaRecorder;
+
+  try {
+    if (soundtrack && soundtrack.stream.getAudioTracks().length > 0) {
+      const combined = new MediaStream([
+        ...canvasStream.getVideoTracks(),
+        ...soundtrack.stream.getAudioTracks(),
+      ]);
+      recorder = new MediaRecorder(combined, {
+        mimeType: format.mimeType,
+        videoBitsPerSecond: 4_000_000,
+      });
+      stream = combined;
+      hasAudio = true;
+    } else {
+      soundtrack?.cleanup();
+      soundtrack = null;
+      recorder = new MediaRecorder(canvasStream, {
+        mimeType: format.mimeType,
+        videoBitsPerSecond: 4_000_000,
+      });
+    }
+  } catch {
+    soundtrack?.cleanup();
+    soundtrack = null;
+    stream = canvasStream;
+    hasAudio = false;
+    recorder = new MediaRecorder(canvasStream, {
+      mimeType: format.mimeType,
+      videoBitsPerSecond: 4_000_000,
+    });
+  }
+
   const chunks: Blob[] = [];
   recorder.ondataavailable = (event) => {
     if (event.data.size > 0) chunks.push(event.data);
@@ -520,6 +685,8 @@ export function generateBragVideo(
     const cleanup = () => {
       cancelAnimationFrame(frame);
       stream.getTracks().forEach((track) => track.stop());
+      canvasStream.getTracks().forEach((track) => track.stop());
+      soundtrack?.cleanup();
       if (signal) signal.removeEventListener('abort', onAbort);
     };
 
@@ -552,6 +719,7 @@ export function generateBragVideo(
         url: URL.createObjectURL(blob),
         extension: format.extension,
         durationSeconds: DURATION,
+        hasAudio,
       });
     };
 
